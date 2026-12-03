@@ -15,7 +15,7 @@ import json
 import os
 import numpy as np
 from .observatory import Telescope, NightGrid, separation, precess, night_bounds, load_config, in_slit
-from .request import duration, exposure_list, open_time, positions, check
+from .request import duration, exposure_list, exposure_times, open_time, positions, check
 from .conditions import assumed_clear
 
 DAY = 86400.0
@@ -34,6 +34,7 @@ class Dispatcher():
 		self.grid = NightGrid(self.tel,mjd0,mjd1,self.step_s)
 		self.mjd1 = mjd1
 		self.done = {}
+		self.progress = {}
 		self.last = {}
 		self.used = {}
 		self.log = []
@@ -55,6 +56,7 @@ class Dispatcher():
 			self.alt = self.az = np.zeros((0,nt))
 			self.cs = np.zeros((0,nt + 1),dtype=int)
 			self.k = np.zeros(0,dtype=int)
+			self.cum, self.exps = [], []
 			return
 		ra, dec = np.zeros((n,nt)), np.zeros((n,nt))
 		for i, r in enumerate(reqs):
@@ -79,12 +81,26 @@ class Dispatcher():
 				ok[i] &= w
 		self.static = ok
 		self.cs = np.concatenate([np.zeros((n,1),dtype=int),np.cumsum(ok,axis=1)],axis=1)
-		self.dur = np.array([duration(r,self.tel) for r in reqs])
-		self.k = np.ceil(self.dur / self.step_s).astype(int)
+		self.cum = [exposure_times(r,self.tel) for r in reqs]
+		self.exps = [exposure_list(r) for r in reqs]
+		self.n_exp = np.array([len(e) for e in self.exps])
 		self.prio = np.array([r['priority'] for r in reqs])
-		self.open_s = np.array([open_time(r) for r in reqs])
+		self.first_exp = np.array([e[0][1] for e in self.exps])
+		self.update_remaining()
 		self.created = np.array([r.get('created') or -np.inf for r in reqs],dtype=float)
 		self.prog = np.array([r['programme'] for r in reqs])
+
+	def update_remaining(self):
+		"""
+		Duration, steps, open-shutter time and next exposure of each request's remaining exposures (a visit
+		interrupted part-way keeps its good exposures).
+		"""
+		p = np.array([min(self.progress.get(r['id'],0),self.n_exp[i] - 1) for i, r in enumerate(self.requests)],dtype=int)
+		self.p = p
+		self.dur = np.array([c[-1] - c[j] for c, j in zip(self.cum,p)])
+		self.k = np.ceil(self.dur / self.step_s).astype(int)
+		self.open_s = np.array([sum(x[1] for x in e[j:]) for e, j in zip(self.exps,p)])
+		self.next_exp = np.array([e[j][1] for e, j in zip(self.exps,p)])
 
 	def remaining(self,r):
 		return r['visits'] - self.done.get(r['id'],0)
@@ -111,9 +127,10 @@ class Dispatcher():
 		clear_now = ~(op >= self.clear)          # NaN (unknown) does not hold a block back
 		cm = cond.clear_minutes(alt,az)
 		p_clear = np.where(np.isfinite(cm),np.clip(cm * 60.0 / np.maximum(self.dur,1),0,1),1.0)
-		feasible = fits & active & clear_now & (p_clear > 0) & cond.open
+		next_ok = ~(cm * 60.0 < self.next_exp + self.tel.readout_s)   # forecast clear for the next exposure (or no forecast)
+		feasible = fits & active & clear_now & next_ok & cond.open
 		slew = self.tel.slew_time(self.pointing[0],self.pointing[1],alt,az)
-		fchange = np.array([self.tel.filter_time(self.filter,r['exposures'][0]['filter']) for r in self.requests])
+		fchange = np.array([self.tel.filter_time(self.filter,e[j][0]) for e, j in zip(self.exps,self.p)])
 		over = slew + fchange
 		eff = self.open_s / (self.dur + over)
 		left = (self.cs[:,-1] - self.cs[:,i]) * self.step_s
@@ -167,32 +184,37 @@ class Dispatcher():
 		r = self.requests[b]
 		return {'i': b,'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
 				'start_mjd': mjd,'overhead_s': float(info['overhead_s'][b]),'duration_s': float(self.dur[b]),
-				'exposures': exposure_list(r),'alt': float(info['alt'][b]),'az': float(info['az'][b]),
+				'exposures': self.exps[b][self.p[b]:],'alt': float(info['alt'][b]),'az': float(info['az'][b]),
 				'p_clear': float(info['p_clear'][b]),'urgency': float(info['urgency'][b])}
 
-	def record(self,blk,end_mjd,n_done,status):
+	def record(self,blk,end_mjd,n_done,status,n_good=None):
 		"""
-		Book a block: a 'done' block counts as a visit; open-shutter time is charged to its programme.
+		Book a block: its good exposures (n_good, default all n_done) add to the request's progress; when every
+		exposure of the request is in, the visit counts. Open-shutter time is charged to the programme.
 		"""
 		r = self.requests[blk['i']]
 		exps = blk['exposures'][:n_done]
 		self.used[r['programme']] = self.used.get(r['programme'],0) + sum(e[1] for e in exps)
-		if status == 'done':
+		got = n_done if n_good is None else n_good
+		self.progress[r['id']] = self.progress.get(r['id'],0) + got
+		if self.progress[r['id']] >= self.n_exp[blk['i']]:
 			self.done[r['id']] = self.done.get(r['id'],0) + 1
 			self.last[r['id']] = end_mjd
+			self.progress[r['id']] = 0
+		self.update_remaining()
 		self.pointing = (blk['alt'],blk['az'])
 		if exps:
 			self.filter = exps[-1][0]
 		self.log.append({'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
-						 'start_mjd': blk['start_mjd'],'end_mjd': end_mjd,'n_exp': n_done,'open_s': sum(e[1] for e in exps),
-						 'status': status})
+						 'start_mjd': blk['start_mjd'],'end_mjd': end_mjd,'n_exp': n_done,'n_good': got,'open_s': sum(e[1] for e in exps),
+						 'status': status,'visits_done': self.done.get(r['id'],0)})
 
 	def project(self,mjd,current=None):
 		"""
 		The rest of the night if it stays open and clear: list of {start_mjd, end_mjd, name, programme, priority},
 		from a copy of the progress (the dispatcher's own state is unchanged). Only requests known at mjd are used.
 		"""
-		keep = (dict(self.done),dict(self.last),dict(self.used),self.pointing,self.filter,list(self.log))
+		keep = (dict(self.done),dict(self.last),dict(self.used),self.pointing,self.filter,list(self.log),dict(self.progress))
 		self.known_mjd = mjd
 		out = []
 		t = mjd
@@ -210,6 +232,7 @@ class Dispatcher():
 						'priority': d['priority'],'id': d['id']})
 			self.record(d,e,len(d['exposures']),'done')
 			t = e
-		self.done, self.last, self.used, self.pointing, self.filter, self.log = keep
+		self.done, self.last, self.used, self.pointing, self.filter, self.log, self.progress = keep
+		self.update_remaining()
 		self.known_mjd = None
 		return out

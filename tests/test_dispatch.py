@@ -89,3 +89,13 @@ def test_moon_slit_zone():
 	assert not in_slit(t,-5.0,100.0,0.9,100.0)
 	t.moon_slit = {'half_width_deg': None}
 	assert not in_slit(t,30.0,100.0,0.9,100.0)
+
+
+def test_partial_progress_kept():
+	d = Dispatcher(TEL,[req('a',60.0,-60.0)],M0,M1)
+	b = d.decide(M0 + 0.2,Conditions())
+	d.record(b,M0 + 0.21,2,'aborted',n_good=2)
+	b2 = d.decide(M0 + 0.22,Conditions())
+	assert len(b2['exposures']) == 1 and not d.done
+	d.record(b2,M0 + 0.23,1,'done')
+	assert d.done[b2['id']] == 1 and d.decide(M0 + 0.24,Conditions())['action'] == 'idle'

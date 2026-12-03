@@ -154,14 +154,14 @@ def _exposures(d,blk,t,m1,truth,stop=None):
 
 
 def _book(d,blk,start,t,n,g,unk,why,out):
-	full = n == len(blk['exposures']) and g == n
-	d.record(blk,t,n,'done' if full else 'aborted')
 	r = d.requests[blk['i']]
+	before = d.done.get(r['id'],0)
+	d.record(blk,t,n,'done' if why is None else 'aborted',n_good=g)
 	out.append({'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
 				'created_mjd': r.get('created'),'start_mjd': start,'first_exp_mjd': start + blk['overhead_s'] / DAY,'end_mjd': t,
 				'n_exp': n,'n_good': g,'n_unknown': unk,'n_planned': len(blk['exposures']),
-				'good_open_s': g * (r['exposures'][0]['exptime'] if len({e['exptime'] for e in r['exposures']}) == 1 else np.nan),
-				'complete': full,'stopped': why and (why.get('reason') or why['action'])})
+				'good_open_s': float(sum(e[1] for e in blk['exposures'][:n]) * (g / n if n else 0)),
+				'complete': d.done.get(r['id'],0) > before,'stopped': why and (why.get('reason') or why['action'])})
 
 
 def run_dynamic(d,truth,m0,m1):

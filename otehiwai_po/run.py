@@ -87,6 +87,8 @@ class Runner():
 			return
 		d = self.dsp
 		d.done, d.last, d.used, d.log = s['done'],s['last'],s['used'],s['log']
+		d.progress = s.get('progress',{})
+		d.update_remaining()
 		d.pointing, d.filter = tuple(s['pointing']), s['filter']
 		self.current = s.get('current')
 		self.last = s.get('last_exceeded')
@@ -98,7 +100,7 @@ class Runner():
 
 	def save(self):
 		d = self.dsp
-		write_json(self.state_path,{'date': self.date,'done': d.done,'last': d.last,'used': d.used,'log': d.log,
+		write_json(self.state_path,{'date': self.date,'done': d.done,'progress': d.progress,'last': d.last,'used': d.used,'log': d.log,
 									'pointing': list(d.pointing),'filter': d.filter,'current': self.current,
 									'last_exceeded': self.last})
 

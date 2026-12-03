@@ -75,3 +75,16 @@ def positions(r,mjd):
 	tr = r['track']
 	ra = np.degrees(np.unwrap(np.radians(tr['ra'])))
 	return np.interp(mjd,tr['mjd'],ra) % 360.0, np.interp(mjd,tr['mjd'],tr['dec'])
+
+
+def exposure_times(r,telescope):
+	"""
+	Seconds from the start of the block to the end of each exposure's readout (with filter changes), as an array of
+	len(exposures) + 1 starting at 0; the time left after p exposures is t[-1] - t[p].
+	"""
+	t, f, out = 0.0, None, [0.0]
+	for filt, exp in exposure_list(r):
+		t += telescope.filter_time(f,filt) + exp + telescope.readout_s
+		f = filt
+		out.append(t)
+	return np.array(out)

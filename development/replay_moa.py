@@ -60,7 +60,7 @@ def summary(night,name,blocks,reqs,secs):
 		return row
 	for p in ('look','fink','neo'):
 		s = b[b.programme == p]
-		row[f'{p}_complete'] = int(s[s.complete].id.nunique())
+		row[f'{p}_complete'] = int(s[s.complete].id.nunique())   # requests with every exposure in (over one or more blocks)
 		row[f'{p}_good_exp'] = int(s.n_good.sum())
 		row[f'{p}_bad_exp'] = int((s.n_exp - s.n_good).sum())
 		row[f'{p}_good_open_h'] = float(np.nansum(s.good_open_s) / 3600)
