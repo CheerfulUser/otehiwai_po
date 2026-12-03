@@ -31,7 +31,9 @@ from otehiwai_po.replay import ArchiveSky, WeatherRecord, mjd_s
 from otehiwai_po.conditions import SkyMap, decode_plane, weather_open
 from otehiwai_po.observatory import in_slit
 
-PROG = {'look': ('LOOK comets', '#8e63c9', 'o'), 'fink': ('Fink / LSST', '#2a9d8f', 'o'), 'neo': ('NEO alert', '#e4572e', '*')}
+PROG = {'look': ('LOOK comets', '#8e63c9', 'o'), 'fink': ('Fink / LSST', '#2a9d8f', 'o'), 'neo': ('NEO alert', '#e4572e', '*'),
+		'fill': ('Filler (other filters, LSST fields)', '#6c8ebf', 's')}
+MOA_COLOUR = '#d9af54'   # MOA-II's colour on the site monitor
 NZ = 'Pacific/Auckland'
 
 
@@ -89,6 +91,8 @@ def main():
 		return ok, why, w
 
 	closed = np.array([not conditions(m)[0] for m in times])
+	busy = np.array([any(b['start_mjd'] <= m < b['end_mjd'] for b in blocks) for m in times])
+	idle = ~closed & ~busy
 	tmp = tempfile.mkdtemp(prefix='anim_', dir=os.path.dirname(os.path.abspath(a.out)))
 	n = len(times) if not a.frames else min(a.frames, len(times))
 	plt.rcParams.update({'font.size': 11})
@@ -125,7 +129,7 @@ def main():
 			if not d.static[j, i] or r['id'] in done_before or (r.get('created') or -np.inf) > mjd:
 				continue
 			name, col, mk = PROG[r['programme']]
-			axs.plot(np.radians(d.az[j, i]), 90 - d.alt[j, i], mk, color=col, ms=(13 if mk == '*' else 5), mec='white' if mk == '*' else col, mew=0.6, alpha=0.95, zorder=4)
+			axs.plot(np.radians(d.az[j, i]), 90 - d.alt[j, i], mk, color=col, ms=(13 if mk == '*' else 5), mec='#0b1e3a', mew=0.6, alpha=0.95, zorder=4)
 		# the current block
 		cur = [b for b in blocks if b['start_mjd'] <= mjd < b['end_mjd']]
 		ok, why, w = conditions(mjd)
@@ -133,8 +137,10 @@ def main():
 			b = cur[0]
 			j = ids.index(b['id'])
 			name, col, mk = PROG[b['programme']]
-			axs.plot(np.radians(d.az[j, i]), 90 - d.alt[j, i], 'o', ms=22, mfc='none', mec='white', mew=2.2, zorder=6)
-			axs.annotate(b['name'], (np.radians(d.az[j, i]), 90 - d.alt[j, i]), xytext=(14, 10), textcoords='offset points', color='white', fontsize=10, zorder=7)
+			axs.plot(np.radians(d.az[j, i]), 90 - d.alt[j, i], 'o', ms=24, mfc='none', mec='#0b0f17', mew=5.0, zorder=6)
+			axs.plot(np.radians(d.az[j, i]), 90 - d.alt[j, i], 'o', ms=24, mfc='none', mec=MOA_COLOUR, mew=2.6, zorder=6)
+			axs.annotate(b['name'], (np.radians(d.az[j, i]), 90 - d.alt[j, i]), xytext=(15, 10), textcoords='offset points', color=MOA_COLOUR, fontsize=10, weight='bold', zorder=7,
+						 bbox=dict(boxstyle='round,pad=0.2', fc='#0b0f17', ec='none', alpha=0.75))
 			status, scol = f"Observing {b['name']} ({name})", col
 		elif not ok:
 			status, scol = 'Closed: ' + '; '.join(why), '#ff8a65'
@@ -157,19 +163,23 @@ def main():
 			fig.text(0.665, y, name, color='#c7d0dc', fontsize=11)
 			fig.patches.append(plt.Circle((0.652, y + 0.008), 0.006, color=col, transform=fig.transFigure, figure=fig))
 			y -= 0.04
-		fig.text(0.64, y, 'White ring: MOA pointing\nDotted: Moon zone (60°)   Dashed: elevation limit (19.5°)\nCloud from the all-sky camera (white = opaque)',
+		fig.text(0.64, y, 'Gold ring: MOA-II pointing\nDotted: Moon zone (60°)   Dashed: elevation limit (19.5°)\nCloud from the all-sky camera (white = opaque)',
 				 color='#7f8fa6', fontsize=9, va='top')
 		# timeline
 		axt = fig.add_axes([0.06, 0.06, 0.9, 0.15], facecolor='#13233a')
 		hrs = (times - m0) * 24
-		for s0, s1 in zip(np.where(np.diff(np.r_[0, closed.astype(int)]) == 1)[0], np.where(np.diff(np.r_[closed.astype(int), 0]) == -1)[0]):
-			axt.axvspan(hrs[s0], hrs[s1] + a.step / 3600, color='#5a2a2a', alpha=0.8, lw=0)
+		def spans(mask):
+			m = mask.astype(int)
+			return zip(np.where(np.diff(np.r_[0, m]) == 1)[0], np.where(np.diff(np.r_[m, 0]) == -1)[0])
+		for s0, s1 in spans(closed):
+			axt.axvspan(hrs[s0], hrs[s1] + a.step / 3600, color='#6b2a2a', alpha=0.9, lw=0)
+		for s0, s1 in spans(idle):
+			axt.axvspan(hrs[s0], hrs[s1] + a.step / 3600, ymin=0.5, ymax=0.98, color='#4a5568', alpha=0.9, lw=0)
 		for b in blocks:
 			name, col, mk = PROG[b['programme']]
-			x0, x1 = (b['start_mjd'] - m0) * 24, (b['end_mjd'] - m0) * 24
-			axt.add_patch(Rectangle((x0, 0.55), x1 - x0, 0.4, color=col, alpha=0.95 if b['complete'] else 0.4, lw=0))
-			if not b['complete']:
-				axt.add_patch(Rectangle((x0, 0.55), x1 - x0, 0.4, fill=False, ec='white', lw=0.6))
+			x0, xe, x1 = ((b[k] - m0) * 24 for k in ('start_mjd', 'first_exp_mjd', 'end_mjd'))
+			axt.add_patch(Rectangle((x0, 0.55), max(xe - x0, 0), 0.4, color=col, alpha=0.45, lw=0))
+			axt.add_patch(Rectangle((xe, 0.55), max(x1 - xe, 0), 0.4, color=col, alpha=1.0, lw=0))
 		axt.plot((cf_mjd - m0) * 24, 0.5 * cf.cloud_fraction.values, color='#c7d0dc', lw=1)
 		axt.axvline((mjd - m0) * 24, color='white', lw=1.5)
 		axt.set_xlim(0, hrs[-1])
@@ -181,7 +191,8 @@ def main():
 		axt.tick_params(colors='#7f8fa6')
 		for sp in axt.spines.values():
 			sp.set_color('#33445c')
-		axt.text(0.003, 1.08, 'Blocks (faint, outlined: stopped early)   Red: closed (weather or stand-down)   Line: camera cloud fraction', transform=axt.transAxes, color='#7f8fa6', fontsize=9)
+		axt.text(0.003, 1.08, 'Blocks: light = slew and filter change, full = exposures and readout   Grey: open, no target clear   Red: closed (weather or stand-down)   Line: camera cloud fraction',
+				 transform=axt.transAxes, color='#7f8fa6', fontsize=9)
 		fig.savefig(os.path.join(tmp, f'f{k:04d}.png'), dpi=100, facecolor=fig.get_facecolor())
 		plt.close(fig)
 	if a.frames:

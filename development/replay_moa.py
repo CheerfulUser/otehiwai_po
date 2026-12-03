@@ -55,10 +55,10 @@ def inject(d,tel,cfg,m0,m1,seed):
 
 def summary(night,name,blocks,reqs,secs):
 	b = pd.DataFrame(blocks)
-	row = {'night': night,'scheduler': name,'compute_s': secs,'blocks': len(b)}
+	row = {'night': night,'scheduler': name,'compute_s': secs,'blocks': len(b),'too_injected': sum(1 for r in reqs if r['programme'] == 'neo')}
 	if not len(b):
 		return row
-	for p in ('look','fink','neo'):
+	for p in ('look','fink','neo','fill'):
 		s = b[b.programme == p]
 		row[f'{p}_complete'] = int(s[s.complete].id.nunique())   # requests with every exposure in (over one or more blocks)
 		row[f'{p}_good_exp'] = int(s.n_good.sum())
@@ -69,7 +69,6 @@ def summary(night,name,blocks,reqs,secs):
 	if len(too):
 		first = [(s.first_exp_mjd.min() - s.created_mjd.iloc[0]) * DAY / 60 for _, s in too.groupby('id')]
 		row['too_response_min'] = ';'.join(f'{v:.1f}' for v in first)
-	row['too_injected'] = sum(1 for r in reqs if r['programme'] == 'neo')
 	return row
 
 

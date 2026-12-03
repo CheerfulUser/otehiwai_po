@@ -103,6 +103,61 @@
    "too": true,
    "priority": 0,
    "share": null
+  },
+  "fill": {
+   "name": "Filler (lowest priority): repeats in MOA's other filters and the LSST deep-drilling fields",
+   "telescopes": [
+    "moa"
+   ],
+   "too": false,
+   "priority": 9,
+   "note": "Ryan, 2026-12-04: 'a good schedule should have no downtime'. Repeats of the night's fixed targets in repeat_filters (one visit each, priority 8) and the LSST Deep Drilling Fields (one MOA pointing each, revisited every cadence_s while observable, priority 9), as the draft MOA shadow survey (mjo_feeds scheduler_plans.py).",
+   "repeat_filters": [
+    "V",
+    "I"
+   ],
+   "repeat_priority": 8,
+   "ddf": [
+    [
+     "ELAIS-S1 DDF",
+     9.45,
+     -44.02
+    ],
+    [
+     "XMM-LSS DDF",
+     35.57,
+     -4.82
+    ],
+    [
+     "ECDFS DDF",
+     52.98,
+     -28.12
+    ],
+    [
+     "COSMOS DDF",
+     150.11,
+     2.23
+    ],
+    [
+     "EDFS-a DDF",
+     58.9,
+     -49.32
+    ],
+    [
+     "EDFS-b DDF",
+     63.6,
+     -47.6
+    ]
+   ],
+   "ddf_source": "Rubin survey-strategy locations (survey-strategy.lsst.io), as scheduler_plans.py DDF",
+   "filter": "R",
+   "exptime_s": 60,
+   "count": 3,
+   "exposure_source": "scheduler_plans.py MOA_FILTER, MOA_EXP, MOA_COUNT",
+   "cadence_s": 3600,
+   "cadence_source": "scheduler_plans.py SHADOW_CADENCE_H",
+   "visits": 12,
+   "share": null
   }
  },
  "dispatch": {

@@ -116,6 +116,19 @@ class Truth():
 		ok, why = weather_open(w,self.closure,self.weather.since(t,self.closure),self.standdown)
 		return Conditions(ok,why,self.sky.sky(t),None,t)
 
+	def closed_at(self,mjd0,mjd1):
+		"""
+		The first minute in [mjd0, mjd1) at which the weather is outside the closure limits (the dome closes and the
+		exposure in progress is lost), or None.
+		"""
+		t = mjd0
+		while t < mjd1:
+			w = self.weather.state(mjd_s(t))
+			if w is None or not weather_open(w,self.closure)[0]:
+				return t
+			t += 60.0 / DAY
+		return None
+
 	def exposure(self,mjd,alt,az):
 		"""
 		(good, unknown) for an exposure centred at mjd on alt, az.
@@ -143,6 +156,9 @@ def _exposures(d,blk,t,m1,truth,stop=None):
 			s = stop(t)
 			if s is not None:
 				return t, n, g, unk, s
+		shut = truth.closed_at(t,t + exp / DAY)
+		if shut is not None:  # weather closes the dome during the exposure: it is lost
+			return shut, n, g, unk, {'action': 'close','reason': 'weather closed during the exposure'}
 		mid = t + 0.5 * exp / DAY
 		i = d.grid.index(mid)
 		ok, u = truth.exposure(mid,d.alt[blk['i'],i],d.az[blk['i'],i])
