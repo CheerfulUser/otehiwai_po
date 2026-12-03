@@ -20,8 +20,10 @@
 - Not yet verified: neo.py parsing of live Scout responses (external requests were blocked by the permission check
   on 2026-12-03); Fink poll uses the request format proven in mjo_feeds. Live cloud input needs mjo_feeds
   live_clouds to write clouds/sky_planes.npz (recent plane maps), not yet added.
-- Rain stand-down (Ryan: "use the weather records to find a suitable limit"): rain_standdown_s 1800 after the rain
-  rate returns to zero = 45 min after the last gauge tip (the node rate stays > 0 for 15 min after a tip, so the old
+- Rain stand-down (Ryan: "use the weather records to find a suitable limit"; "This should be conservative. Ideally we
+  want no false opens"; "the minimum standown should be 30 mins"): rain_standdown_s 1800 after the site rain rate (max
+  of both nodes) returns to zero = 45 min after the last gauge tip. False open (defined with Ryan): opening with rain at
+  either node within 2 min (MOA close time); 17/yr at this setting, never 0 even at 24 h (1/yr) (the node rate stays > 0 for 15 min after a tip, so the old
   rule held 15 min by accident). From rain confirmed by both nodes (1 yr): reopenings hit by rain within 30 min
   94/yr at 15 min, 65 at 30, 57 at 45, 56 at 60; rain starting on an open telescope 59 -> 38/yr; cost 22 dark h/yr.
   Analysis: mtjohn/upgrade_lead/weather/rain_standdown/. Node1 counts false rain in dry wind (25 % confirmed by node2

@@ -116,5 +116,5 @@
   "note": "Weather missing or older than weather_max_age_s closes the telescope; cloud older than sky_max_age_s is unknown (blocks are not held back for it)."
  },
  "rain_standdown_s": 1800,
- "rain_standdown_source": "Stay closed 30 min after the rain rate returns to zero: the node rain rate stays positive 15 min after the last gauge tip, so 45 min after the last rain. From the node1+node2 record (rain confirmed by both nodes, 1 yr): the elbow of reopenings hit by rain within 30 min (94/yr at 15 min, 57 at 45, 56 at 60) for 22 dark h/yr; mtjohn/upgrade_lead/weather/rain_standdown, 2026-12-03"
+ "rain_standdown_source": "Minimum stand-down 30 min (Ryan Ridden, 2026-12-03), counted from when the site rain rate (the higher of nodes 1 and 2) returns to zero; the node rate stays positive 15 min after the last gauge tip, so 45 min after the last rain. False opens (rain within 2 min of opening, MOA's close time, rain at either node; 1 yr): 39/yr at 15 min after the last tip, 17 at 45, 8 at 90, 5 at 180, 2 at 300, 1 at 720-1440; mtjohn/upgrade_lead/weather/rain_standdown"
 }
