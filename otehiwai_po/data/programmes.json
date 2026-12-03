@@ -2,8 +2,6 @@
  "note": "Programme settings for the dynamic scheduler. Priority: lower first (as the original scheduler); 0 is reserved for interrupting targets of opportunity. Values marked 'to set' are placeholders for the programme leads.",
  "clear_opacity": 0.3,
  "clear_opacity_source": "allskycloud schedule.cell_table / clear_patches default 'clear'",
- "reopen_after_s": 0,
- "reopen_note": "Wait after a weather closure before reopening: to set",
  "programmes": {
   "neo": {
    "name": "Hazardous asteroid follow-up (NEOCP)",
@@ -116,5 +114,7 @@
   "step_s": 60,
   "interrupt_priority": 0,
   "note": "Weather missing or older than weather_max_age_s closes the telescope; cloud older than sky_max_age_s is unknown (blocks are not held back for it)."
- }
+ },
+ "rain_standdown_s": 1800,
+ "rain_standdown_source": "Stay closed 30 min after the rain rate returns to zero: the node rain rate stays positive 15 min after the last gauge tip, so 45 min after the last rain. From the node1+node2 record (rain confirmed by both nodes, 1 yr): the elbow of reopenings hit by rain within 30 min (94/yr at 15 min, 57 at 45, 56 at 60) for 22 dark h/yr; mtjohn/upgrade_lead/weather/rain_standdown, 2026-12-03"
 }

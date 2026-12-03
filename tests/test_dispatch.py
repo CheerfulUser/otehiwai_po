@@ -66,3 +66,10 @@ def test_projection_leaves_state():
 	q = d.project(M0)
 	assert len(q) > 3 and not d.done and not d.log
 	assert all(b['end_mjd'] <= M1 + 1e-9 for b in q)
+
+
+def test_rain_standdown():
+	w = {'wind_speed_kmh': 10,'humidity_pct': 80,'rain_rate_mm_h': 0}
+	assert not weather_open(w,TEL.closure,since_rain_s=600,standdown_s=1800)[0]
+	assert weather_open(w,TEL.closure,since_rain_s=1900,standdown_s=1800)[0]
+	assert weather_open(w,TEL.closure,since_rain_s=None,standdown_s=1800)[0]

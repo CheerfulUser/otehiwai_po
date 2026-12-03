@@ -20,6 +20,12 @@
 - Not yet verified: neo.py parsing of live Scout responses (external requests were blocked by the permission check
   on 2026-12-03); Fink poll uses the request format proven in mjo_feeds. Live cloud input needs mjo_feeds
   live_clouds to write clouds/sky_planes.npz (recent plane maps), not yet added.
+- Rain stand-down (Ryan: "use the weather records to find a suitable limit"): rain_standdown_s 1800 after the rain
+  rate returns to zero = 45 min after the last gauge tip (the node rate stays > 0 for 15 min after a tip, so the old
+  rule held 15 min by accident). From rain confirmed by both nodes (1 yr): reopenings hit by rain within 30 min
+  94/yr at 15 min, 65 at 30, 57 at 45, 56 at 60; rain starting on an open telescope 59 -> 38/yr; cost 22 dark h/yr.
+  Analysis: mtjohn/upgrade_lead/weather/rain_standdown/. Node1 counts false rain in dry wind (25 % confirmed by node2
+  below 60 % humidity, median wind 46 km/h); the closure still closes on any main-station rain (safe side).
 - Provisional values (to set by programme leads): neo block_s 900, max_unc_fov_fraction 0.5, LOOK filters R only,
-  reopen_after_s 0, programme shares unset. MOA slew 0.5 deg/s and filter changes 180-240 s are the original
+  programme shares unset. MOA slew 0.5 deg/s and filter changes 180-240 s are the original
   scheduler's unmeasured values.

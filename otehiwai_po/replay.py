@@ -82,14 +82,23 @@ class WeatherRecord():
 		k = int(np.searchsorted(self.t,t_s,side='right')) - 1
 		return self.states[k] if k >= 0 and t_s - self.t[k] <= self.max_age_s else None
 
+	def since_rain(self,t_s):
+		"""
+		Seconds since the last record at or before t_s with the rain rate above zero, or None.
+		"""
+		if not hasattr(self,'_rain_t'):
+			self._rain_t = self.t[[(s.get('rain_rate_mm_h') or 0) > 0 for s in self.states]] if len(self.t) else np.array([])
+		k = int(np.searchsorted(self._rain_t,t_s,side='right')) - 1
+		return t_s - self._rain_t[k] if k >= 0 else None
+
 
 def mjd_s(mjd):
 	return (mjd - 40587.0) * DAY
 
 
 class Truth():
-	def __init__(self,sky,weather,closure,clear=0.3):
-		self.sky, self.weather, self.closure, self.clear = sky, weather, closure, clear
+	def __init__(self,sky,weather,closure,clear=0.3,standdown_s=0):
+		self.sky, self.weather, self.closure, self.clear, self.standdown_s = sky, weather, closure, clear, standdown_s
 
 	def conditions(self,mjd):
 		"""
@@ -99,7 +108,7 @@ class Truth():
 		w = self.weather.state(t)
 		if w is None:
 			return Conditions(False,['no weather record'],utc_s=t)
-		ok, why = weather_open(w,self.closure)
+		ok, why = weather_open(w,self.closure,self.weather.since_rain(t),self.standdown_s)
 		return Conditions(ok,why,self.sky.sky(t),None,t)
 
 	def exposure(self,mjd,alt,az):
