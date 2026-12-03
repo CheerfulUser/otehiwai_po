@@ -58,7 +58,7 @@ def summary(night,name,blocks,reqs,secs):
 	row = {'night': night,'scheduler': name,'compute_s': secs,'blocks': len(b),'too_injected': sum(1 for r in reqs if r['programme'] == 'neo')}
 	if not len(b):
 		return row
-	for p in ('look','fink','neo','fill'):
+	for p in ('look','fink','neo','lsst_shadow'):
 		s = b[b.programme == p]
 		row[f'{p}_complete'] = int(s[s.complete].id.nunique())   # requests with every exposure in (over one or more blocks)
 		row[f'{p}_good_exp'] = int(s.n_good.sum())

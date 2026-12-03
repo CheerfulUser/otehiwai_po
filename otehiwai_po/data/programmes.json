@@ -104,19 +104,14 @@
    "priority": 0,
    "share": null
   },
-  "fill": {
-   "name": "Filler (lowest priority): repeats in MOA's other filters and the LSST deep-drilling fields",
+  "lsst_shadow": {
+   "name": "LSST shadow survey (deep-drilling fields)",
    "telescopes": [
     "moa"
    ],
    "too": false,
    "priority": 9,
-   "note": "Ryan, 2026-12-04: 'a good schedule should have no downtime'. Repeats of the night's fixed targets in repeat_filters (one visit each, priority 8) and the LSST Deep Drilling Fields (one MOA pointing each, revisited every cadence_s while observable, priority 9), as the draft MOA shadow survey (mjo_feeds scheduler_plans.py).",
-   "repeat_filters": [
-    "V",
-    "I"
-   ],
-   "repeat_priority": 8,
+   "note": "Requirements doc science cases: the LSST shadow survey images LSST fields with MOA and fills any available time. One MOA pointing per LSST Deep Drilling Field, revisited every cadence_s while observable.",
    "ddf": [
     [
      "ELAIS-S1 DDF",
@@ -173,5 +168,17 @@
  "rain_standdown_s": 1800,
  "rain_standdown_source": "Minimum stand-down 30 min (Ryan Ridden, 2026-12-03), counted from when the site rain rate (the higher of nodes 1 and 2) returns to zero; the node rate stays positive 15 min after the last gauge tip, so 45 min after the last rain. False opens (rain within 2 min of opening, MOA's close time, rain at either node; 1 yr): 39/yr at 15 min after the last tip, 17 at 45, 8 at 90, 5 at 180, 2 at 300, 1 at 720-1440; mtjohn/upgrade_lead/weather/rain_standdown",
  "wind_standdown_s": 1800,
- "wind_standdown_source": "Stay closed until the wind (and gust, where the telescope has a gust limit) has been under the limit for 30 min (Ryan Ridden, 2026-12-03). With the rain stand-down, false opens (rain at either node within 2 min of opening) 17 -> 3/yr, openings 2204 -> 813/yr, 211 dark h/yr; mtjohn/upgrade_lead/weather/rain_standdown/wind_margin.py"
+ "wind_standdown_source": "Stay closed until the wind (and gust, where the telescope has a gust limit) has been under the limit for 30 min (Ryan Ridden, 2026-12-03). With the rain stand-down, false opens (rain at either node within 2 min of opening) 17 -> 3/yr, openings 2204 -> 813/yr, 211 dark h/yr; mtjohn/upgrade_lead/weather/rain_standdown/wind_margin.py",
+ "repeats": {
+  "note": "Each programme's fixed targets are offered again at lower priority, so the scheduler covers all available time with the programmes' own targets (Ryan, 2026-12-04: 'the schedule chooses targets and repeats to cover all available time'): one visit in each other filter (other_filters, priority other_filter_priority) and revisits in the first filter every revisit_cadence_s (up to revisit_visits, priority revisit_priority). Repeats keep their programme.",
+  "other_filters": [
+   "V",
+   "I"
+  ],
+  "other_filter_priority": 7,
+  "revisit_cadence_s": 3600,
+  "revisit_visits": 6,
+  "revisit_priority": 8,
+  "source": "Repeats in other filters as in mjo_feeds scheduler_plans.py (Ryan: 'repeat observations in different filters are always good to fill holes'); cadence and priorities to set"
+ }
 }

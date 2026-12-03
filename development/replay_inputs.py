@@ -6,7 +6,7 @@ Requests for replaying MOA nights from cached source data (no network): the LOOK
 import json
 from pathlib import Path
 from otehiwai_po.observatory import Telescope, night_bounds, load_config
-from otehiwai_po.sources import look, fink, fill
+from otehiwai_po.sources import look, fink, repeats, lsst_shadow
 
 import os
 FEEDS = Path(os.environ.get('MJO_FEEDS','/Users/rridden/Documents/work/code/mt_john/mjo_feeds')) / 'scheduler'
@@ -28,7 +28,8 @@ def night_requests(date,tel=None,cfg=None,look_path=None,fink_path=None):
 	reqs = look.requests(tel,cfg['programmes']['look'],None,table=look_table(look_path))
 	alerts = json.load(open(fink_path or FEEDS / 'fink_2026-11-24.json'))['alerts']
 	reqs += fink.requests(tel,cfg['programmes']['fink'],None,m0,m1,alerts=alerts)
-	reqs += fill.requests(tel,cfg['programmes']['fill'],reqs)
+	reqs += lsst_shadow.requests(tel,cfg['programmes']['lsst_shadow'])
+	reqs += repeats.requests(tel,cfg['repeats'],[r for r in reqs if r['programme'] != 'lsst_shadow'])
 	for r in reqs:
 		r['telescopes'] = ['moa']
 	return tel, cfg, m0, m1, reqs

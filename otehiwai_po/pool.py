@@ -11,7 +11,7 @@ import traceback
 from datetime import datetime, timezone, timedelta
 from astropy.time import Time
 from .observatory import Telescope, night_bounds, load_config
-from .sources import look, neo, fink, inbox, fill
+from .sources import look, neo, fink, inbox, repeats, lsst_shadow
 
 
 def night_date(now,lon):
@@ -34,10 +34,9 @@ def build(telescope,date,cache_dir,inbox_dir=None,now_mjd=None,programmes=None):
 	steps = {'look': lambda c: look.requests(tel,c,cache_dir),
 			 'neo': lambda c: neo.requests(tel,c,cache_dir,m0,m1,now_mjd),
 			 'fink': lambda c: (fink.poll(c,cache_dir,now_mjd), fink.requests(tel,c,cache_dir,m0,m1))[1],
-			 'inbox': lambda c: inbox.requests(inbox_dir,now_mjd)}
+			 'inbox': lambda c: inbox.requests(inbox_dir,now_mjd),
+			 'lsst_shadow': lambda c: lsst_shadow.requests(tel,c)}
 	for name, c in progs.items():
-		if name == 'fill':
-			continue
 		try:
 			rs = steps[name](c)
 			for r in rs:
@@ -46,10 +45,10 @@ def build(telescope,date,cache_dir,inbox_dir=None,now_mjd=None,programmes=None):
 		except Exception as e:
 			errors[name] = f'{type(e).__name__}: {e}'
 			traceback.print_exc()
-	if 'fill' in progs:
-		rs = fill.requests(tel,progs['fill'],reqs)
+	if cfg.get('repeats'):
+		rs = repeats.requests(tel,cfg['repeats'],[r for r in reqs if r['programme'] != 'lsst_shadow'])
 		for r in rs:
-			r.setdefault('telescopes',progs['fill']['telescopes'])
+			r.setdefault('telescopes',[tel.name])
 		reqs += rs
 	return {'telescope': tel.name,'date': date,'night_mjd': [m0,m1],'built_mjd': now_mjd,'requests': reqs,'errors': errors}
 
