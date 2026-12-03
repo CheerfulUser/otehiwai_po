@@ -64,10 +64,14 @@ def requests(telescope,cfg,cache_dir,table=None,created=None):
 			ra, dec = float(row['R.A.']), float(row['Dec.'])
 		rate = float(row['Rate ("/min)'])
 		pr = row.get('priority') or look_priority(row,cfg)
-		exp = min(rough_exptime(v),float(telescope.max_exptime(rate)),300)
-		exp = int(ALLOWED_EXPTIME[int(np.argmin(np.abs(np.array(ALLOWED_EXPTIME) - exp)))])
+		if telescope.exptime_s:   # the telescope's standard exposure (MOA: 300 s for depth)
+			exp = int(telescope.exptime_s)
+		else:
+			exp = min(rough_exptime(v),float(telescope.max_exptime(rate)),300)
+			exp = int(ALLOWED_EXPTIME[int(np.argmin(np.abs(np.array(ALLOWED_EXPTIME) - exp)))])
 		count = max(1,int(priority_time(pr) / (exp + telescope.readout_s)))
 		exps = [{'filter': f,'exptime': exp,'count': count} for f in cfg['filters']]
+		meta = {'needs_nonsidereal': bool(rate * exp / 60 > telescope.max_trail_arcsec)} if telescope.max_trail_arcsec else {}
 		out.append(make_request('look',str(row['Target Name']),exps,pr,ra=ra,dec=dec,magnitude=v,rate=rate,
-								visits=cfg['visits_per_night'],cadence_s=None,created=created,source='LOOK'))
+								visits=cfg['visits_per_night'],cadence_s=None,created=created,source='LOOK',meta=meta))
 	return out

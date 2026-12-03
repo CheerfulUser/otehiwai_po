@@ -83,11 +83,15 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None):
 			print(f'neo: no ephemeris for {name}',flush=True)
 			continue
 		rate = float(r.get('rate') or 0)
-		exp = float(min(telescope.max_exptime(rate),cfg.get('max_exptime_s',300)))
-		exp = max(1.0,np.floor(exp))
+		if telescope.exptime_s:   # the telescope's standard exposure; needs tracking at the object's rate
+			exp = float(telescope.exptime_s)
+		else:
+			exp = float(min(telescope.max_exptime(rate),cfg.get('max_exptime_s',300)))
+			exp = max(1.0,np.floor(exp))
 		count = max(1,int(cfg['block_s'] // (exp + telescope.readout_s)))
 		out.append(make_request('neo',name,[{'filter': cfg['filter'],'exptime': exp,'count': count}],cfg['priority'],
 								track=tr,too=cfg['too'],magnitude=float(r['Vmag']),rate=rate,
 								windows=[[t0,night_mjd1]],source='NEOCP via JPL Scout',
-								meta={k: r.get(k) for k in ('neoScore','phaScore','unc','nObs','arc','rating')}))
+								meta=dict({k: r.get(k) for k in ('neoScore','phaScore','unc','nObs','arc','rating')},
+										  needs_nonsidereal=bool(rate * exp / 60 > telescope.max_trail_arcsec))))
 	return out

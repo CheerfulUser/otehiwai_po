@@ -32,7 +32,7 @@ def inject(d,tel,cfg,m0,m1,seed):
 	"""
 	rng = np.random.default_rng(seed)
 	c = cfg['programmes']['neo']
-	exp = float(np.floor(min(tel.max_exptime(TOO_RATE),300)))
+	exp = float(tel.exptime_s) if tel.exptime_s else float(np.floor(min(tel.max_exptime(TOO_RATE),300)))
 	count = max(1,int(c['block_s'] // (exp + tel.readout_s)))
 	g = d.grid
 	ra_try, dec_try = rng.uniform(0,360,400), np.degrees(np.arcsin(rng.uniform(-1,np.sin(np.radians(20)),400)))

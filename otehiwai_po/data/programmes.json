@@ -88,9 +88,9 @@
    "filters": [
     "R"
    ],
-   "exptime_s": 60,
+   "exptime_s": null,
    "count": 3,
-   "exposure_source": "scheduler_plans.py MOA_EXP, MOA_COUNT",
+   "exposure_source": "exptime_s null: the telescope's exposure (MOA 300 s, Ryan 2026-12-04); count as before",
    "latency_s": 0,
    "poll_s": 300,
    "share": null
@@ -146,9 +146,9 @@
    ],
    "ddf_source": "Rubin survey-strategy locations (survey-strategy.lsst.io), as scheduler_plans.py DDF",
    "filter": "R",
-   "exptime_s": 60,
+   "exptime_s": null,
    "count": 3,
-   "exposure_source": "scheduler_plans.py MOA_FILTER, MOA_EXP, MOA_COUNT",
+   "exposure_source": "exptime_s null: the telescope's exposure (MOA 300 s, Ryan 2026-12-04); count as before",
    "cadence_s": 3600,
    "cadence_source": "scheduler_plans.py SHADOW_CADENCE_H",
    "visits": 12,

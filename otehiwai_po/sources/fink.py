@@ -67,7 +67,7 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,alerts=None):
 		a = o['latest']
 		f = a.get('r:psfFlux')
 		mag = float(31.4 - 2.5 * np.log10(f)) if f and f > 0 else None  # AB from nJy
-		exps = [{'filter': fl,'exptime': cfg['exptime_s'],'count': cfg['count']} for fl in cfg['filters']]
+		exps = [{'filter': fl,'exptime': cfg['exptime_s'] or telescope.exptime_s,'count': cfg['count']} for fl in cfg['filters']]
 		created = max(o['first'] + cfg['latency_s'] / 86400.0,night_mjd0 - 1)
 		out.append(make_request('fink',f'LSST {k}',exps,cfg['priority'],ra=a['r:ra'],dec=a['r:dec'],magnitude=mag,
 								too=cfg['too'],created=created,source='Fink',meta={'tag': a.get('tag')}))
