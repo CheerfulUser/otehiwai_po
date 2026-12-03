@@ -22,8 +22,8 @@
    "max_airmass_source": "SchedulerMTJOHN.make_schedule AirmassConstraint(max=2.5)",
    "sun_max_alt_deg": -6.0,
    "sun_source": "SchedulerMTJOHN.make_schedule AtNightConstraint.twilight_civil()",
-   "min_moon_deg": 30.0,
-   "moon_source": "SchedulerMTJOHN.make_schedule MoonSeparationConstraint(min=30 deg)",
+   "min_moon_deg": 60.0,
+   "moon_source": "MOA archive R frames, bright Moon (illuminated > 0.6), clear: sky rate over the moonless median 5.5-7x within 30 deg of the Moon, 3.6-5.3x at 30-45, 2.3x at 45-60, 1.5x at 60-75 (development/moa_moon_sky.py, 2026-12-03); Ryan: the zone should be large",
    "readout_s": 80,
    "readout_source": "SchedulerMTJOHN: MOA readout 80 s",
    "slew_deg_s": 0.5,
@@ -49,10 +49,11 @@
     "source": "MOA observing manual Jul 2026 (viewer config.json closure_rules)"
    },
    "moon_slit": {
-    "half_width_deg": null,
+    "half_width_deg": 20.0,
     "min_moon_alt_deg": 0.0,
     "min_illumination": 0.0,
-    "note": "Slit zone: excluded when the Moon is above min_moon_alt_deg and within half_width_deg of the vertical plane through the slit (the target's azimuth), measured across that plane, with the Moon at least min_illumination lit. Ryan, 2026-12-03: MOA's zone should be large, data quality is very bad when moonlight enters the slit. Values to be measured from MOA archive frames (sky level against Moon position, DOMEAZI); null disables the zone."
+    "note": "Slit zone: excluded when the Moon is above min_moon_alt_deg and within half_width_deg of the vertical plane through the slit (the target's azimuth), measured across that plane, with the Moon at least min_illumination lit. Ryan, 2026-12-03: MOA's zone should be large, data quality is very bad when moonlight enters the slit. Values to be measured from MOA archive frames (sky level against Moon position, DOMEAZI); null disables the zone.",
+    "source": "MOA archive: sky 7.3x the moonless level with the Moon 0-10 deg from the slit plane, 5.5x at 10-20 (164 frames, one night and field, all within 45 deg of the Moon, so slit and distance are not separated); set to 20 deg, to revisit with more moonlit nights"
    }
   }
  }
