@@ -67,8 +67,8 @@ def summary(night,name,blocks,reqs,secs):
 	row['unknown_exp'] = int(b.n_unknown.sum())
 	too = b[b.programme == 'neo']
 	if len(too):
-		first = too.groupby('id').apply(lambda s: (s.first_exp_mjd.min() - s.created_mjd.iloc[0]) * DAY / 60,include_groups=False)
-		row['too_response_min'] = ';'.join(f'{v:.1f}' for v in first.values)
+		first = [(s.first_exp_mjd.min() - s.created_mjd.iloc[0]) * DAY / 60 for _, s in too.groupby('id')]
+		row['too_response_min'] = ';'.join(f'{v:.1f}' for v in first)
 	row['too_injected'] = sum(1 for r in reqs if r['programme'] == 'neo')
 	return row
 
