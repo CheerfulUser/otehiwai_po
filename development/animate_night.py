@@ -71,6 +71,19 @@ def zone(alt, az, radius, n=361):
 	return xy(np.degrees(a2), np.degrees(z2) % 360)
 
 
+def reason_text(r):
+	"""Closure reason in words: 'humidity_pct 98 > 95' -> 'Humidity 98 %, closes above 95 %'."""
+	import re
+	m = re.match(r'(\w+) ([\d.]+) > ([\d.]+)', r)
+	if m:
+		name, unit = {'wind_speed_kmh': ('Wind', ' km/h'), 'wind_gust_kmh': ('Gusts', ' km/h'), 'humidity_pct': ('Humidity', ' %')}.get(m.group(1), (m.group(1), ''))
+		return f'{name} {float(m.group(2)):.0f}{unit}, closes above {float(m.group(3)):.0f}{unit}'
+	m = re.match(r'rain ([\d.]+) mm/h', r)
+	if m:
+		return f'Rain {float(m.group(1)):.1f} mm/h'
+	return r[0].upper() + r[1:]
+
+
 def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--archive', required=True)
@@ -126,8 +139,8 @@ def main():
 		fig = plt.figure(figsize=(12.8, 7.2), facecolor=BG)
 		# ---- sky map ----
 		axs = fig.add_axes([0.01, 0.285, 0.44, 0.70], facecolor=BG)
-		axs.set_xlim(-RMAX - 15, RMAX + 15)
-		axs.set_ylim(-RMAX - 15, RMAX + 15)
+		axs.set_xlim(-RMAX - 8, RMAX + 8)
+		axs.set_ylim(-RMAX - 8, RMAX + 8)
 		axs.set_aspect('equal')
 		axs.axis('off')
 		disc = plt.Circle((0, 0), RMAX, color='#0d2a52', zorder=0)
@@ -145,11 +158,12 @@ def main():
 		axs.add_patch(plt.Polygon(rim, closed=True, fc='#05080d', alpha=0.6, ec='none', zorder=2))
 		for alt_r in (30, 60):
 			axs.add_patch(plt.Circle((0, 0), 90 - alt_r, fill=False, ec='#8fa3bd', lw=0.7, alpha=0.5, zorder=3))
-			x0, y0 = xy(alt_r, 225)
-			axs.text(x0, y0, f'{alt_r}°', color=DIM, fontsize=10, ha='center', va='center', zorder=3)
+			x0, y0 = xy(alt_r, 315)
+			axs.text(x0, y0, f'{alt_r}°', color=TEXT, fontsize=10, ha='center', va='center', zorder=3,
+					 bbox=dict(boxstyle='round,pad=0.15', fc=BG, ec='none', alpha=0.6))
 		for lab, az0 in (('N', 0), ('E', 90), ('S', 180), ('W', 270)):
-			x0, y0 = xy(-10, az0)
-			axs.text(x0, y0, lab, color=TEXT, fontsize=15, weight='bold', ha='center', va='center')
+			x0, y0 = xy(90 - RMAX + 2.3, az0)
+			axs.text(x0, y0, lab, color=TEXT, fontsize=13, weight='bold', ha='center', va='center', zorder=9)
 		# the Moon and its exclusion zone
 		ma, mz = d.grid.moon_alt[i], d.grid.moon_az[i]
 		if ma > 0:
@@ -159,7 +173,7 @@ def main():
 			for pz in (fill_, edge_):
 				axs.add_patch(pz)
 				pz.set_clip_path(disc)
-			mx, my = xy(max(ma, 90 - RMAX - 3), mz)
+			mx, my = xy(max(ma, 90 - RMAX - 4), mz)
 			axs.plot(mx, my, 'o', ms=15, color='#f3d36b', mec=BG, mew=1.5, zorder=8)
 			axs.text(mx, my + (6 if my > 0 else -6), 'Moon', color='#f3d36b', fontsize=11, weight='bold', ha='center', va='bottom' if my > 0 else 'top', zorder=8)
 		# requests the dispatcher could take now
@@ -197,7 +211,7 @@ def main():
 		elif not ok:
 			is_sd = all('stand-down' in x for x in why)
 			head = 'Closed: stand-down' if is_sd else 'Closed: weather'
-			sub = '; '.join(why)
+			sub = '; '.join(reason_text(x) for x in why)
 			hcol = DOME['standdown'] if is_sd else '#ff7b72'
 		else:
 			head, sub, hcol = 'Open, waiting', 'no target is clear for its next exposure', DIM
