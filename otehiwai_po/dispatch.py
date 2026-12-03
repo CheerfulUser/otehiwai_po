@@ -1,0 +1,214 @@
+"""
+Dynamic dispatch scheduler: at each decision it takes the live conditions and picks the best request that can start
+now and finish before its target sets, instead of following a plan made in the afternoon.
+
+Visibility (altitude, airmass, Sun, Moon, windows) is computed once per night for every request on a time grid, as
+a cumulative count, so a decision is a few array operations however many requests there are. Choice: the lowest
+priority number among the feasible requests (as the original PriorityScheduler), then the highest merit,
+	merit = p_clear * efficiency * (1 + urgency) / airmass * share,
+p_clear the forecast fraction of the block the target stays clear (1 without a forecast), efficiency the open-shutter
+fraction of the block with the slew and filter change, urgency the block length over the time the target can still
+be observed tonight, and share the programme's time share over its use tonight (1 when shares are not set).
+Priority 0 requests (targets of opportunity) interrupt a running block of any other priority.
+"""
+import json
+import os
+import numpy as np
+from .observatory import Telescope, NightGrid, separation, precess, night_bounds, load_config
+from .request import duration, exposure_list, open_time, positions, check
+from .conditions import assumed_clear
+
+DAY = 86400.0
+
+
+class Dispatcher():
+	def __init__(self,telescope,requests,mjd0,mjd1,programmes=None,step_s=None):
+		"""
+		Dispatcher for one telescope and night (mjd0 to mjd1) over a list of requests.
+		"""
+		self.tel = telescope if isinstance(telescope,Telescope) else Telescope(telescope)
+		self.cfg = programmes or load_config('programmes.json')
+		d = self.cfg.get('dispatch',{})
+		self.step_s = step_s or d.get('step_s',60)
+		self.clear = self.cfg.get('clear_opacity',0.3)
+		self.grid = NightGrid(self.tel,mjd0,mjd1,self.step_s)
+		self.mjd1 = mjd1
+		self.done = {}
+		self.last = {}
+		self.used = {}
+		self.log = []
+		self.pointing = (np.nan,np.nan)
+		self.filter = None
+		self.requests = []
+		self.known_mjd = None
+		self.set_requests(requests)
+
+	def set_requests(self,requests):
+		"""
+		(Re)load the request pool, keeping progress on requests already seen; visibility is recomputed.
+		"""
+		reqs = [check(r) for r in requests if self.tel.name in r.get('telescopes',[self.tel.name])]
+		self.requests = reqs
+		n, g = len(reqs), self.grid
+		nt = len(g.mjd)
+		if not n:
+			self.alt = self.az = np.zeros((0,nt))
+			self.cs = np.zeros((0,nt + 1),dtype=int)
+			self.k = np.zeros(0,dtype=int)
+			return
+		ra, dec = np.zeros((n,nt)), np.zeros((n,nt))
+		for i, r in enumerate(reqs):
+			ra[i], dec[i] = positions(r,g.mjd)
+		# precession to the equinox of the date: the shift at each target's mid-night position
+		pr, pd = precess(ra[:,nt // 2],dec[:,nt // 2],g.mid)
+		ra = ra + ((pr - ra[:,nt // 2] + 180) % 360 - 180)[:,None]
+		dec = dec + (pd - dec[:,nt // 2])[:,None]
+		self.alt, self.az = g.altaz(ra,dec)
+		self.airmass = 1.0 / np.sin(np.radians(np.clip(self.alt,1,90)))
+		lim = lambda key: np.array([r.get(key,getattr(self.tel,key)) for r in reqs],dtype=float)[:,None]
+		moon_sep = separation(self.alt,self.az,g.moon_alt[None,:],g.moon_az[None,:])
+		ok = (self.alt >= lim('min_alt_deg')) & (self.airmass <= lim('max_airmass'))
+		ok &= g.sun_alt[None,:] <= lim('sun_max_alt_deg')
+		ok &= (moon_sep >= lim('min_moon_deg')) | (g.moon_alt[None,:] < 0)
+		for i, r in enumerate(reqs):
+			if r.get('windows'):
+				w = np.zeros(nt,dtype=bool)
+				for a, b in r['windows']:
+					w |= (g.mjd >= a) & (g.mjd < b)
+				ok[i] &= w
+		self.static = ok
+		self.cs = np.concatenate([np.zeros((n,1),dtype=int),np.cumsum(ok,axis=1)],axis=1)
+		self.dur = np.array([duration(r,self.tel) for r in reqs])
+		self.k = np.ceil(self.dur / self.step_s).astype(int)
+		self.prio = np.array([r['priority'] for r in reqs])
+		self.open_s = np.array([open_time(r) for r in reqs])
+		self.created = np.array([r.get('created') or -np.inf for r in reqs],dtype=float)
+		self.prog = np.array([r['programme'] for r in reqs])
+
+	def remaining(self,r):
+		return r['visits'] - self.done.get(r['id'],0)
+
+	def candidates(self,mjd,cond,exclude=()):
+		"""
+		Feasibility and merit of every request at mjd under the conditions. Returns (feasible, merit, info).
+		"""
+		n = len(self.requests)
+		if not n:
+			return np.zeros(0,dtype=bool), np.zeros(0), {}
+		g = self.grid
+		i = g.index(mjd)
+		nt = len(g.mjd)
+		end = np.minimum(i + self.k,nt)
+		fits = (i + self.k <= nt) & (self.cs[np.arange(n),end] - self.cs[:,i] == self.k)
+		active = np.array([self.remaining(r) > 0 and r['id'] not in exclude for r in self.requests])
+		active &= self.created <= (mjd if self.known_mjd is None else min(mjd,self.known_mjd))
+		cad = np.array([r.get('cadence_s') or 0 for r in self.requests],dtype=float)
+		lastv = np.array([self.last.get(r['id'],-np.inf) for r in self.requests])
+		active &= (mjd - lastv) * DAY >= cad
+		alt, az = self.alt[:,i], self.az[:,i]
+		op = cond.opacity(alt,az)
+		clear_now = ~(op >= self.clear)          # NaN (unknown) does not hold a block back
+		cm = cond.clear_minutes(alt,az)
+		p_clear = np.where(np.isfinite(cm),np.clip(cm * 60.0 / np.maximum(self.dur,1),0,1),1.0)
+		feasible = fits & active & clear_now & (p_clear > 0) & cond.open
+		slew = self.tel.slew_time(self.pointing[0],self.pointing[1],alt,az)
+		fchange = np.array([self.tel.filter_time(self.filter,r['exposures'][0]['filter']) for r in self.requests])
+		over = slew + fchange
+		eff = self.open_s / (self.dur + over)
+		left = (self.cs[:,-1] - self.cs[:,i]) * self.step_s
+		urg = np.clip(self.dur / np.maximum(left,self.step_s),0,1)
+		share = np.ones(n)
+		progs = self.cfg.get('programmes',{})
+		tot = sum(self.used.values())
+		for j, p in enumerate(self.prog):
+			s = progs.get(p,{}).get('share')
+			if s and tot > 0:
+				share[j] = s / max(self.used.get(p,0) / tot,1e-3)
+		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share
+		info = {'opacity': op,'clear_min': cm,'p_clear': p_clear,'overhead_s': over,'urgency': urg,'alt': alt,'az': az}
+		return feasible, merit, info
+
+	def best(self,mjd,cond,exclude=()):
+		"""
+		Index of the request to start at mjd, or None.
+		"""
+		f, m, info = self.candidates(mjd,cond,exclude)
+		if not f.any():
+			return None, info
+		tier = self.prio[f].min()
+		pick = f & (self.prio == tier)
+		return int(np.argmax(np.where(pick,m,-np.inf))), info
+
+	def decide(self,mjd,cond,current=None):
+		"""
+		The decision at mjd: 'close' (weather), 'continue' the current block, 'abort' it (cloud on the target),
+		'interrupt' it for a target of opportunity, 'start' a block, or 'idle'. current: the running block as
+		returned by a previous 'start' (with its index 'i'), or None.
+		"""
+		if not cond.open:
+			return {'action': 'close','reasons': cond.reasons}
+		if current is not None:
+			j = current['i']
+			op = cond.opacity(self.alt[j:j + 1,self.grid.index(mjd)],self.az[j:j + 1,self.grid.index(mjd)])[0]
+			if op >= self.clear:
+				return {'action': 'abort','reason': f'cloud on target (opacity {op:.2f})'}
+			if self.prio[j] != 0:
+				b, info = self.best(mjd,cond,exclude=(self.requests[j]['id'],))
+				if b is not None and self.prio[b] == 0:
+					return dict(self.block(b,mjd,info),action='interrupt',reason=f"target of opportunity {self.requests[b]['name']}")
+			return {'action': 'continue'}
+		b, info = self.best(mjd,cond)
+		if b is None:
+			return {'action': 'idle'}
+		return dict(self.block(b,mjd,info),action='start')
+
+	def block(self,b,mjd,info):
+		r = self.requests[b]
+		return {'i': b,'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
+				'start_mjd': mjd,'overhead_s': float(info['overhead_s'][b]),'duration_s': float(self.dur[b]),
+				'exposures': exposure_list(r),'alt': float(info['alt'][b]),'az': float(info['az'][b]),
+				'p_clear': float(info['p_clear'][b]),'urgency': float(info['urgency'][b])}
+
+	def record(self,blk,end_mjd,n_done,status):
+		"""
+		Book a block: a 'done' block counts as a visit; open-shutter time is charged to its programme.
+		"""
+		r = self.requests[blk['i']]
+		exps = blk['exposures'][:n_done]
+		self.used[r['programme']] = self.used.get(r['programme'],0) + sum(e[1] for e in exps)
+		if status == 'done':
+			self.done[r['id']] = self.done.get(r['id'],0) + 1
+			self.last[r['id']] = end_mjd
+		self.pointing = (blk['alt'],blk['az'])
+		if exps:
+			self.filter = exps[-1][0]
+		self.log.append({'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
+						 'start_mjd': blk['start_mjd'],'end_mjd': end_mjd,'n_exp': n_done,'open_s': sum(e[1] for e in exps),
+						 'status': status})
+
+	def project(self,mjd,current=None):
+		"""
+		The rest of the night if it stays open and clear: list of {start_mjd, end_mjd, name, programme, priority},
+		from a copy of the progress (the dispatcher's own state is unchanged). Only requests known at mjd are used.
+		"""
+		keep = (dict(self.done),dict(self.last),dict(self.used),self.pointing,self.filter,list(self.log))
+		self.known_mjd = mjd
+		out = []
+		t = mjd
+		if current is not None:
+			t = max(t,current['start_mjd'] + (current['overhead_s'] + current['duration_s']) / DAY)
+			self.record(current,t,len(current['exposures']),'done')
+		cond = assumed_clear()
+		while t < self.mjd1:
+			d = self.decide(t,cond)
+			if d['action'] != 'start':
+				t += self.step_s / DAY
+				continue
+			e = t + (d['overhead_s'] + d['duration_s']) / DAY
+			out.append({'start_mjd': t + d['overhead_s'] / DAY,'end_mjd': e,'name': d['name'],'programme': d['programme'],
+						'priority': d['priority'],'id': d['id']})
+			self.record(d,e,len(d['exposures']),'done')
+			t = e
+		self.done, self.last, self.used, self.pointing, self.filter, self.log = keep
+		self.known_mjd = None
+		return out

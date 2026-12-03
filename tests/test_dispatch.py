@@ -1,0 +1,68 @@
+import numpy as np
+from astropy.time import Time
+from astropy.coordinates import SkyCoord, AltAz
+import astropy.units as u
+from otehiwai_po.observatory import Telescope, NightGrid, night_bounds
+from otehiwai_po.request import make_request
+from otehiwai_po.conditions import Conditions, SkyMap, weather_open
+from otehiwai_po.dispatch import Dispatcher
+
+TEL = Telescope('moa')
+M0, M1 = night_bounds(TEL,'2026-11-30')
+
+
+def req(name,ra,dec,priority=3,too=False,programme='look',**kw):
+	return make_request(programme,name,[{'filter': 'R','exptime': 60,'count': 3}],priority,ra=ra,dec=dec,too=too,**kw)
+
+
+def test_altaz_matches_astropy():
+	g = NightGrid(TEL,M0,M0 + 0.1,600)
+	ra, dec = np.array([30.0,250.0]), np.array([-60.0,-20.0])
+	from otehiwai_po.observatory import precess
+	pr, pd = precess(ra,dec,g.mid)
+	alt, az = g.altaz(pr,pd)
+	t = Time(g.mjd,format='mjd')
+	for k in range(2):
+		a = SkyCoord(ra[k] * u.deg,dec[k] * u.deg).transform_to(AltAz(obstime=t,location=TEL.location))
+		ok = a.alt.deg > 10
+		assert np.all(np.abs(alt[k][ok] - a.alt.deg[ok]) < 0.6)  # no refraction or nutation in the fast model
+
+
+def test_weather_closure():
+	assert weather_open({'wind_speed_kmh': 20,'humidity_pct': 50,'rain_rate_mm_h': 0},TEL.closure)[0]
+	ok, why = weather_open({'wind_speed_kmh': 40,'humidity_pct': 50,'rain_rate_mm_h': 0},TEL.closure)
+	assert not ok and 'wind' in why[0]
+	assert not weather_open({'wind_speed_kmh': 20,'rain_rate_mm_h': 0},TEL.closure)[0]  # humidity missing
+
+
+def test_priority_then_interrupt_and_cloud_abort():
+	d = Dispatcher(TEL,[req('low',60.0,-60.0,priority=5),req('high',70.0,-55.0,priority=3)],M0,M1)
+	t = M0 + 0.2
+	first = d.decide(t,Conditions())
+	assert first['action'] == 'start' and first['name'] == 'high'
+	d.set_requests(d.requests + [req('neo1',80.0,-50.0,priority=0,too=True,programme='neo')])
+	cur = dict(first,i=[r['id'] for r in d.requests].index(first['id']))
+	inter = d.decide(t + 0.001,Conditions(),cur)
+	assert inter['action'] == 'interrupt' and inter['name'] == 'neo1'
+	cloudy = SkyMap(np.ones((64,64)),75.0,0.0)
+	assert d.decide(t + 0.001,Conditions(sky=cloudy),cur)['action'] == 'abort'
+	assert d.decide(t,Conditions(False,['wind']))['action'] == 'close'
+
+
+def test_cloud_steers_to_clear_target():
+	# two equal targets; the sky is cloudy to the east only
+	g = np.ones((101,101))
+	g[:,:50] = 0.0  # columns west of the zenith clear
+	d = Dispatcher(TEL,[req('a',60.0,-60.0),req('b',200.0,-60.0)],M0,M1)
+	t = M0 + 0.25
+	i = d.grid.index(t)
+	west = int(np.argmax(np.sin(np.radians(d.az[:,i])) < 0))
+	dec = d.decide(t,Conditions(sky=SkyMap(g,75.0,0.0)))
+	assert dec['action'] == 'start' and dec['i'] == west
+
+
+def test_projection_leaves_state():
+	d = Dispatcher(TEL,[req(f't{k}',k * 30.0,-50.0) for k in range(12)],M0,M1)
+	q = d.project(M0)
+	assert len(q) > 3 and not d.done and not d.log
+	assert all(b['end_mjd'] <= M1 + 1e-9 for b in q)

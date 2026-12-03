@@ -1,0 +1,25 @@
+# otehiwai_po: dynamic branch
+
+- 2026-12-03 (Ryan: "investigate building a simple dynamic scheduler"; "start with MOA and go with LOOK, NEA alerts,
+  and we want to plug into the fink broker"; "make a new branch of the scheduler and rebuild it as needed for
+  efficiency and to meet full automation requirements"). Branch `dynamic` (worktree
+  /Users/rridden/Documents/work/code/otehiwai_po_dynamic; main's working tree, used by mjo_feeds scheduler_plans.py,
+  untouched, including its uncommitted B&C Moon constraint).
+- Requirements (MJO telescope requirements doc, Software and All telescopes): schedule every programme dynamically,
+  take ToO interrupts without staff (NEOCP, ATels, LOOK Slack, alert brokers); request to first exposure < 5 min;
+  closure on wind, humidity, rain from stations, all-sky camera and satellites; schedulers on the campus VM, final
+  stage on the MJO server. MOA: elevation limit 19.5 deg, filters V, MOA-R, I, wind 36 km/h.
+- Design: package modules observatory (vectorised alt-az grid, Sun, Moon, overheads), request, conditions (weather
+  closure; cloud along the line of sight from allskycloud plane maps, forecast clear time via
+  allskycloud.motion.forecast_clear_time when installed), dispatch (visibility once per night as cumulative counts;
+  decision = lowest priority number then merit p_clear x efficiency x (1 + urgency) / airmass x share; priority 0
+  interrupts), sources (look, neo via JPL Scout, fink LSST API poll + alert store, inbox), pool (stage 1), run
+  (stage 2, advisory), replay. Weather missing or stale closes; cloud unknown does not hold a block back.
+- Speed (2026-11-16, 160 MOA requests): visibility 0.17 s, a decision 0.1 ms, whole-night projection 0.01 s; the
+  original astroplan PriorityScheduler 2.7 s for one fixed plan.
+- Not yet verified: neo.py parsing of live Scout responses (external requests were blocked by the permission check
+  on 2026-12-03); Fink poll uses the request format proven in mjo_feeds. Live cloud input needs mjo_feeds
+  live_clouds to write clouds/sky_planes.npz (recent plane maps), not yet added.
+- Provisional values (to set by programme leads): neo block_s 900, max_unc_fov_fraction 0.5, LOOK filters R only,
+  reopen_after_s 0, programme shares unset. MOA slew 0.5 deg/s and filter changes 180-240 s are the original
+  scheduler's unmeasured values.

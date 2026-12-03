@@ -1,0 +1,120 @@
+{
+ "note": "Programme settings for the dynamic scheduler. Priority: lower first (as the original scheduler); 0 is reserved for interrupting targets of opportunity. Values marked 'to set' are placeholders for the programme leads.",
+ "clear_opacity": 0.3,
+ "clear_opacity_source": "allskycloud schedule.cell_table / clear_patches default 'clear'",
+ "reopen_after_s": 0,
+ "reopen_note": "Wait after a weather closure before reopening: to set",
+ "programmes": {
+  "neo": {
+   "name": "Hazardous asteroid follow-up (NEOCP)",
+   "telescopes": [
+    "moa"
+   ],
+   "too": true,
+   "priority": 0,
+   "max_mag": 21.0,
+   "max_mag_source": "Requirements doc: astrometry to r = 21 (S/N 3)",
+   "filter": "R",
+   "block_s": 900,
+   "block_note": "Requirements doc: time-critical blocks under 1 h; length to set",
+   "max_unc_fov_fraction": 0.5,
+   "unc_note": "3-sigma position uncertainty within this fraction of the field half-width: to set",
+   "poll_s": 600,
+   "share": null
+  },
+  "look": {
+   "name": "Active small bodies (LOOK)",
+   "telescopes": [
+    "moa"
+   ],
+   "too": false,
+   "max_mag": 22.0,
+   "min_mag": 12.0,
+   "max_dec_deg": 15,
+   "mag_source": "look_targets.scrub_look_targets (maglim 22, bright limit 12, dec < 15)",
+   "name_priority": [
+    [
+     "81P",
+     6
+    ],
+    [
+     "73P",
+     6
+    ],
+    [
+     "UN271",
+     6
+    ]
+   ],
+   "mag_priority": [
+    [
+     "22-19",
+     3
+    ],
+    [
+     "19-17",
+     4
+    ],
+    [
+     "17-15",
+     5
+    ],
+    [
+     "15-12",
+     6
+    ]
+   ],
+   "priority_source": "otehiwai_po.py",
+   "filters": [
+    "R"
+   ],
+   "filters_note": "MOA filter changes take 180-240 s; more filters: to set",
+   "visits_per_night": 1,
+   "poll_s": 86400,
+   "share": null
+  },
+  "fink": {
+   "name": "Cosmic Cataclysms (Fink / LSST alerts)",
+   "telescopes": [
+    "moa"
+   ],
+   "too": false,
+   "priority": 1,
+   "api": "https://api.lsst.fink-portal.org/api/v1/tags",
+   "tags": [
+    "extragalactic_lt20mag_candidate"
+   ],
+   "tags_source": "mjo_feeds scheduler_plans.py FINK_TAG",
+   "new_days": 5.0,
+   "new_days_source": "scheduler_plans.py FINK_NEW_DAYS (Fink's 'new' window)",
+   "filters": [
+    "R"
+   ],
+   "exptime_s": 60,
+   "count": 3,
+   "exposure_source": "scheduler_plans.py MOA_EXP, MOA_COUNT",
+   "latency_s": 0,
+   "poll_s": 300,
+   "share": null
+  },
+  "inbox": {
+   "name": "Manual and external requests (inbox folder)",
+   "telescopes": [
+    "moa"
+   ],
+   "too": true,
+   "priority": 0,
+   "share": null
+  }
+ },
+ "dispatch": {
+  "weather_max_age_s": 600,
+  "sky_max_age_s": 300,
+  "age_source": "mjo_feeds telescope_usage.py WEATHER_TOL_S and CLOUD_TOL_S",
+  "sky_history": 6,
+  "sky_history_source": "allskycloud motion.forecast_clear_time n_hist=5 (needs n_hist + 1 maps)",
+  "step_s": 60,
+  "interrupt_priority": 0,
+  "note": "Weather missing or older than weather_max_age_s closes the telescope; cloud older than sky_max_age_s is unknown (blocks are not held back for it)."
+ }
+}

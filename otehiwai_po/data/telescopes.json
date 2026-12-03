@@ -1,0 +1,22 @@
+{
+ "site": {"name": "Otehiwai Mt John Observatory", "mpc_code": "474", "lat_deg": -43.985743, "lon_deg": 170.465062, "height_m": 1030.5,
+  "source": "mjo_site_overview model.json summit (LiDAR ground height)"},
+ "telescopes": {
+  "moa": {
+   "name": "1.8 m MOA-II",
+   "filters": ["V", "R", "I"],
+   "filters_source": "Requirements doc: filters V, MOA-R, I only; MOA-R is 'R' as in SchedulerMTJOHN.MOA_transitioner",
+   "min_alt_deg": 19.5, "min_alt_source": "Requirements doc, Each telescope: elevation limit 19.5 deg",
+   "max_airmass": 2.5, "max_airmass_source": "SchedulerMTJOHN.make_schedule AirmassConstraint(max=2.5)",
+   "sun_max_alt_deg": -6.0, "sun_source": "SchedulerMTJOHN.make_schedule AtNightConstraint.twilight_civil()",
+   "min_moon_deg": 30.0, "moon_source": "SchedulerMTJOHN.make_schedule MoonSeparationConstraint(min=30 deg)",
+   "readout_s": 80, "readout_source": "SchedulerMTJOHN: MOA readout 80 s",
+   "slew_deg_s": 0.5, "slew_source": "SchedulerMTJOHN.MOA_transitioner (marked 'need to measure')",
+   "settle_s": 0, "settle_source": "Not measured (requirements doc: to measure)",
+   "filter_change_s": {"R-V": 180, "I-V": 240, "I-R": 240, "default": 180}, "filter_change_source": "SchedulerMTJOHN.MOA_transitioner (marked 'need to measure')",
+   "pixel_scale_arcsec": 0.58, "fov_deg2": 2.18, "fov_source": "MOA-cam3, Sako et al. 2008, Exp. Astron. 22, 51",
+   "max_trail_arcsec": 2.0, "max_trail_source": "Requirements doc: drift smaller than the star image, 2 arcsec until the seeing is measured; MOA non-sidereal tracking not yet measured, so moving targets are taken sidereally",
+   "closure": {"wind_speed_kmh": 36, "humidity_pct": 95, "rain": true, "source": "MOA observing manual Jul 2026 (viewer config.json closure_rules)"}
+  }
+ }
+}
