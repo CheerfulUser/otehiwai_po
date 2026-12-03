@@ -82,14 +82,19 @@ class WeatherRecord():
 		k = int(np.searchsorted(self.t,t_s,side='right')) - 1
 		return self.states[k] if k >= 0 and t_s - self.t[k] <= self.max_age_s else None
 
-	def since_rain(self,t_s):
+	def since(self,t_s,closure):
 		"""
-		Seconds since the last record at or before t_s with the rain rate above zero, or None.
+		Seconds since the last record at or before t_s with rain, and with wind over the limits: {'rain', 'wind'}.
 		"""
-		if not hasattr(self,'_rain_t'):
-			self._rain_t = self.t[[(s.get('rain_rate_mm_h') or 0) > 0 for s in self.states]] if len(self.t) else np.array([])
-		k = int(np.searchsorted(self._rain_t,t_s,side='right')) - 1
-		return t_s - self._rain_t[k] if k >= 0 else None
+		from .conditions import over_wind
+		if not hasattr(self,'_ex'):
+			self._ex = {'rain': self.t[[(s.get('rain_rate_mm_h') or 0) > 0 for s in self.states]] if len(self.t) else np.array([]),
+						'wind': self.t[[over_wind(s,closure) for s in self.states]] if len(self.t) else np.array([])}
+		out = {}
+		for k, tt in self._ex.items():
+			j = int(np.searchsorted(tt,t_s,side='right')) - 1
+			out[k] = t_s - tt[j] if j >= 0 else None
+		return out
 
 
 def mjd_s(mjd):
@@ -97,8 +102,8 @@ def mjd_s(mjd):
 
 
 class Truth():
-	def __init__(self,sky,weather,closure,clear=0.3,standdown_s=0):
-		self.sky, self.weather, self.closure, self.clear, self.standdown_s = sky, weather, closure, clear, standdown_s
+	def __init__(self,sky,weather,closure,clear=0.3,standdown=None):
+		self.sky, self.weather, self.closure, self.clear, self.standdown = sky, weather, closure, clear, standdown or {}
 
 	def conditions(self,mjd):
 		"""
@@ -108,7 +113,7 @@ class Truth():
 		w = self.weather.state(t)
 		if w is None:
 			return Conditions(False,['no weather record'],utc_s=t)
-		ok, why = weather_open(w,self.closure,self.weather.since_rain(t),self.standdown_s)
+		ok, why = weather_open(w,self.closure,self.weather.since(t,self.closure),self.standdown)
 		return Conditions(ok,why,self.sky.sky(t),None,t)
 
 	def exposure(self,mjd,alt,az):

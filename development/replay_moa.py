@@ -90,7 +90,7 @@ def main():
 		tel, cfg, m0, m1, reqs = night_requests(night)
 		dates = sorted({Time(m,format='mjd').iso[:10] for m in (m0 - 0.05,m1)})
 		sky = ArchiveSky(nd,cfg['dispatch']['sky_max_age_s'],cfg['dispatch']['sky_history'],cfg['clear_opacity'])
-		truth = Truth(sky,WeatherRecord(a.history,[Time(m0 - 1,format='mjd').iso[:10]] + dates,cfg['dispatch']['weather_max_age_s']),tel.closure,cfg['clear_opacity'],cfg.get('rain_standdown_s',0))
+		truth = Truth(sky,WeatherRecord(a.history,[Time(m0 - 1,format='mjd').iso[:10]] + dates,cfg['dispatch']['weather_max_age_s']),tel.closure,cfg['clear_opacity'],{'rain': cfg.get('rain_standdown_s',0),'wind': cfg.get('wind_standdown_s',0)})
 		d0 = Dispatcher(tel,reqs,m0,m1,cfg)
 		reqs = reqs + inject(d0,tel,cfg,m0,m1,int(night.replace('-','')))
 		res = {}

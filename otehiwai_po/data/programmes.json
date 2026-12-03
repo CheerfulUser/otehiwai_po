@@ -116,5 +116,7 @@
   "note": "Weather missing or older than weather_max_age_s closes the telescope; cloud older than sky_max_age_s is unknown (blocks are not held back for it)."
  },
  "rain_standdown_s": 1800,
- "rain_standdown_source": "Minimum stand-down 30 min (Ryan Ridden, 2026-12-03), counted from when the site rain rate (the higher of nodes 1 and 2) returns to zero; the node rate stays positive 15 min after the last gauge tip, so 45 min after the last rain. False opens (rain within 2 min of opening, MOA's close time, rain at either node; 1 yr): 39/yr at 15 min after the last tip, 17 at 45, 8 at 90, 5 at 180, 2 at 300, 1 at 720-1440; mtjohn/upgrade_lead/weather/rain_standdown"
+ "rain_standdown_source": "Minimum stand-down 30 min (Ryan Ridden, 2026-12-03), counted from when the site rain rate (the higher of nodes 1 and 2) returns to zero; the node rate stays positive 15 min after the last gauge tip, so 45 min after the last rain. False opens (rain within 2 min of opening, MOA's close time, rain at either node; 1 yr): 39/yr at 15 min after the last tip, 17 at 45, 8 at 90, 5 at 180, 2 at 300, 1 at 720-1440; mtjohn/upgrade_lead/weather/rain_standdown",
+ "wind_standdown_s": 1800,
+ "wind_standdown_source": "Stay closed until the wind (and gust, where the telescope has a gust limit) has been under the limit for 30 min (Ryan Ridden, 2026-12-03). With the rain stand-down, false opens (rain at either node within 2 min of opening) 17 -> 3/yr, openings 2204 -> 813/yr, 211 dark h/yr; mtjohn/upgrade_lead/weather/rain_standdown/wind_margin.py"
 }

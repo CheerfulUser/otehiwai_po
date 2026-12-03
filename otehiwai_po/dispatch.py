@@ -2,7 +2,7 @@
 Dynamic dispatch scheduler: at each decision it takes the live conditions and picks the best request that can start
 now and finish before its target sets, instead of following a plan made in the afternoon.
 
-Visibility (altitude, airmass, Sun, Moon, windows) is computed once per night for every request on a time grid, as
+Visibility (altitude, airmass, Sun, Moon distance and the Moon in the dome slit, windows) is computed once per night for every request on a time grid, as
 a cumulative count, so a decision is a few array operations however many requests there are. Choice: the lowest
 priority number among the feasible requests (as the original PriorityScheduler), then the highest merit,
 	merit = p_clear * efficiency * (1 + urgency) / airmass * share,
@@ -14,7 +14,7 @@ Priority 0 requests (targets of opportunity) interrupt a running block of any ot
 import json
 import os
 import numpy as np
-from .observatory import Telescope, NightGrid, separation, precess, night_bounds, load_config
+from .observatory import Telescope, NightGrid, separation, precess, night_bounds, load_config, in_slit
 from .request import duration, exposure_list, open_time, positions, check
 from .conditions import assumed_clear
 
@@ -70,6 +70,7 @@ class Dispatcher():
 		ok = (self.alt >= lim('min_alt_deg')) & (self.airmass <= lim('max_airmass'))
 		ok &= g.sun_alt[None,:] <= lim('sun_max_alt_deg')
 		ok &= (moon_sep >= lim('min_moon_deg')) | (g.moon_alt[None,:] < 0)
+		ok &= ~in_slit(self.tel,g.moon_alt[None,:],g.moon_az[None,:],g.moon_illum[None,:],self.az)
 		for i, r in enumerate(reqs):
 			if r.get('windows'):
 				w = np.zeros(nt,dtype=bool)

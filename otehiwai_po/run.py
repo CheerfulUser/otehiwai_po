@@ -13,8 +13,12 @@ import os
 import time
 from astropy.time import Time
 from .observatory import Telescope, load_config
-from .conditions import live_conditions, utc_seconds, last_rain_from_history
+from .conditions import live_conditions, utc_seconds, last_exceeded_from_history, over_wind
 from .dispatch import Dispatcher, DAY
+
+
+def standdowns(cfg):
+	return {'rain': cfg.get('rain_standdown_s',0),'wind': cfg.get('wind_standdown_s',0)}
 
 
 def iso(mjd):
@@ -37,20 +41,23 @@ class Runner():
 		self.pool_mjd = None
 		self.date = None
 		self.current = None
-		self.last_rain_s = None
+		self.last = None
 
-	def update_rain(self,now_s):
+	def update_last(self,now_s):
 		"""
-		When the rain rate last read above zero: from the live state, seeded from the site monitor history.
+		When rain and wind over the limits were last seen: from the live state, seeded from the site monitor history.
 		"""
-		if self.last_rain_s is None:
-			self.last_rain_s = last_rain_from_history(os.path.join(self.viewer,'history'),now_s)
+		if self.last is None:
+			self.last = last_exceeded_from_history(os.path.join(self.viewer,'history'),now_s,self.tel.closure)
 		try:
 			w = json.load(open(os.path.join(self.viewer,'weather_state.json')))
-			if (w.get('rain_rate_mm_h') or 0) > 0:
-				self.last_rain_s = max(self.last_rain_s or 0,utc_seconds(w['updated_utc']))
+			t = utc_seconds(w['updated_utc'])
 		except (OSError,ValueError,KeyError):
-			pass
+			return
+		if (w.get('rain_rate_mm_h') or 0) > 0:
+			self.last['rain'] = max(self.last.get('rain') or 0,t)
+		if over_wind(w,self.tel.closure):
+			self.last['wind'] = max(self.last.get('wind') or 0,t)
 
 	def load(self):
 		"""
@@ -82,7 +89,7 @@ class Runner():
 		d.done, d.last, d.used, d.log = s['done'],s['last'],s['used'],s['log']
 		d.pointing, d.filter = tuple(s['pointing']), s['filter']
 		self.current = s.get('current')
-		self.last_rain_s = s.get('last_rain_s')
+		self.last = s.get('last_exceeded')
 		if self.current is not None:
 			ids = [r['id'] for r in d.requests]
 			self.current['i'] = ids.index(self.current['id']) if self.current['id'] in ids else None
@@ -93,7 +100,7 @@ class Runner():
 		d = self.dsp
 		write_json(self.state_path,{'date': self.date,'done': d.done,'last': d.last,'used': d.used,'log': d.log,
 									'pointing': list(d.pointing),'filter': d.filter,'current': self.current,
-									'last_rain_s': self.last_rain_s})
+									'last_exceeded': self.last})
 
 	def executor(self,mjd):
 		"""
@@ -116,9 +123,9 @@ class Runner():
 		mjd = Time(now_s,format='unix').mjd
 		self.load()
 		d = self.dsp
-		self.update_rain(now_s)
+		self.update_last(now_s)
 		cond = live_conditions(self.viewer,self.tel.closure,now_s,**{k: self.cfg['dispatch'][k] for k in ('weather_max_age_s','sky_max_age_s')},
-							   clear=d.clear,last_rain_s=self.last_rain_s,standdown_s=self.cfg.get('rain_standdown_s',0))
+							   clear=d.clear,last=self.last,standdown=standdowns(self.cfg))
 		if self.current is not None:
 			st = self.executor(mjd)
 			if st != 'running':

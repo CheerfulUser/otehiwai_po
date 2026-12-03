@@ -68,8 +68,24 @@ def test_projection_leaves_state():
 	assert all(b['end_mjd'] <= M1 + 1e-9 for b in q)
 
 
-def test_rain_standdown():
+def test_standdowns():
 	w = {'wind_speed_kmh': 10,'humidity_pct': 80,'rain_rate_mm_h': 0}
-	assert not weather_open(w,TEL.closure,since_rain_s=600,standdown_s=1800)[0]
-	assert weather_open(w,TEL.closure,since_rain_s=1900,standdown_s=1800)[0]
-	assert weather_open(w,TEL.closure,since_rain_s=None,standdown_s=1800)[0]
+	sd = {'rain': 1800,'wind': 1800}
+	assert not weather_open(w,TEL.closure,{'rain': 600},sd)[0]
+	assert weather_open(w,TEL.closure,{'rain': 1900},sd)[0]
+	assert weather_open(w,TEL.closure,{'rain': None,'wind': None},sd)[0]
+	ok, why = weather_open(w,TEL.closure,{'rain': None,'wind': 300},sd)
+	assert not ok and 'wind stand-down' in why[0]
+	assert weather_open(w,TEL.closure,{'wind': 1801},sd)[0]
+
+
+def test_moon_slit_zone():
+	from otehiwai_po.observatory import in_slit
+	t = Telescope('moa')
+	t.moon_slit = {'half_width_deg': 20.0,'min_moon_alt_deg': 0.0,'min_illumination': 0.0}
+	# Moon 30 deg up at az 100: slit facing az 100 (in), 115 (cross ~13 deg, in), 140 (cross ~34 deg, out), 280 (behind)
+	r = in_slit(t,30.0,100.0,0.9,np.array([100.0,115.0,140.0,280.0]))
+	assert r.tolist() == [True,True,False,False]
+	assert not in_slit(t,-5.0,100.0,0.9,100.0)
+	t.moon_slit = {'half_width_deg': None}
+	assert not in_slit(t,30.0,100.0,0.9,100.0)

@@ -16,13 +16,15 @@ def utc_seconds(utc):
 	return datetime.fromisoformat(utc.replace('Z','+00:00')).replace(tzinfo=timezone.utc).timestamp()
 
 
-def weather_open(state,closure,since_rain_s=None,standdown_s=0):
+def weather_open(state,closure,since=None,standdown=None):
 	"""
 	Whether the weather state (wind_speed_kmh, wind_gust_kmh, humidity_pct, rain_rate_mm_h) is inside the closure
-	limits. Returns (open, reasons). A limit whose value is missing closes the telescope. With rain in the closure,
-	the telescope also stays closed until standdown_s after the rain rate last read above zero (since_rain_s: seconds
-	since then; None when no rain is on record).
+	limits. Returns (open, reasons). A limit whose value is missing closes the telescope. Stand-downs: since
+	{'rain': s, 'wind': s} (seconds since the rain rate last read above zero, and since the wind or gust last read above
+	its limit; None when not on record) and standdown {'rain': s, 'wind': s} keep the telescope closed after the limit
+	is back within range.
 	"""
+	since, standdown = since or {}, standdown or {}
 	reasons = []
 	for key in ('wind_speed_kmh','wind_gust_kmh','humidity_pct'):
 		lim = closure.get(key)
@@ -39,17 +41,31 @@ def weather_open(state,closure,since_rain_s=None,standdown_s=0):
 			reasons.append('rain_rate_mm_h missing')
 		elif r > 0:
 			reasons.append(f'rain {r:.2f} mm/h')
-		elif since_rain_s is not None and since_rain_s < standdown_s:
-			reasons.append(f'rain stand-down ({since_rain_s / 60:.0f} of {standdown_s / 60:.0f} min since the rain rate fell to zero)')
+	if not reasons:
+		for kind, what in (('rain','the rain rate fell to zero'),('wind','the wind fell under the limit')):
+			s, sd = since.get(kind), standdown.get(kind,0)
+			if s is not None and s < sd:
+				reasons.append(f'{kind} stand-down ({s / 60:.0f} of {sd / 60:.0f} min since {what})')
 	return not reasons, reasons
 
 
-def last_rain_from_history(history,now_s,days=2):
+def over_wind(state,closure):
 	"""
-	Time (s) of the last weather record with rain_rate_mm_h > 0 in the site monitor history of the last days (UTC
-	date files), or None.
+	Whether the wind or gust is above (or missing for) the telescope's limits.
 	"""
-	last = None
+	for key in ('wind_speed_kmh','wind_gust_kmh'):
+		lim = closure.get(key)
+		if lim is not None and (state.get(key) is None or state[key] > lim):
+			return True
+	return False
+
+
+def last_exceeded_from_history(history,now_s,closure,days=2):
+	"""
+	Times (s) of the last weather records with rain (rate above zero) and with wind over the limits in the site monitor
+	history of the last days (UTC date files): {'rain': t or None, 'wind': t or None}.
+	"""
+	last = {'rain': None,'wind': None}
 	for k in range(days,-1,-1):
 		d = datetime.fromtimestamp(now_s - k * 86400,timezone.utc).strftime('%Y-%m-%d')
 		p = os.path.join(history,f'{d}_weather.jsonl')
@@ -58,12 +74,15 @@ def last_rain_from_history(history,now_s,days=2):
 		for line in open(p):
 			try:
 				r = json.loads(line)
-			except ValueError:
+				t = utc_seconds(r['t'])
+			except (ValueError,KeyError):
+				continue
+			if t > now_s:
 				continue
 			if (r['state'].get('rain_rate_mm_h') or 0) > 0:
-				t = utc_seconds(r['t'])
-				if t <= now_s:
-					last = t
+				last['rain'] = t
+			if over_wind(r['state'],closure):
+				last['wind'] = t
 	return last
 
 
@@ -151,11 +170,11 @@ def assumed_clear():
 	return Conditions(True,['projection: open and clear assumed'])
 
 
-def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300,clear=0.3,last_rain_s=None,standdown_s=0):
+def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300,clear=0.3,last=None,standdown=None):
 	"""
 	Conditions from the site monitor's live files: weather_state.json and clouds/sky_planes.npz (recent plane
-	maps written by mjo_feeds live_clouds). Weather missing or stale closes the telescope. last_rain_s: when the rain
-	rate last read above zero (for the stand-down).
+	maps written by mjo_feeds live_clouds). Weather missing or stale closes the telescope. last: {'rain', 'wind'} times
+	(s) the limits were last exceeded, for the stand-downs in standdown.
 	"""
 	try:
 		w = json.load(open(os.path.join(viewer,'weather_state.json')))
@@ -164,7 +183,8 @@ def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300
 		return Conditions(False,['weather state unreadable'])
 	if age > weather_max_age_s:
 		return Conditions(False,[f'weather state {age:.0f} s old'],weather=w)
-	ok, reasons = weather_open(w,closure,None if last_rain_s is None else now_s - last_rain_s,standdown_s)
+	since = {k: None if v is None else now_s - v for k, v in (last or {}).items()}
+	ok, reasons = weather_open(w,closure,since,standdown)
 	sky = None
 	p = os.path.join(viewer,'clouds','sky_planes.npz')
 	if os.path.exists(p):

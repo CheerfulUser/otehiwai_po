@@ -34,7 +34,7 @@ class Telescope():
 		self.mpc_code = s.get('mpc_code')
 		self.location = EarthLocation(lat=s['lat_deg'] * u.deg,lon=s['lon_deg'] * u.deg,height=s['height_m'] * u.m)
 		for k in ('filters','min_alt_deg','max_airmass','sun_max_alt_deg','min_moon_deg','readout_s','slew_deg_s',
-				  'settle_s','pixel_scale_arcsec','fov_deg2','max_trail_arcsec','closure'):
+				  'settle_s','pixel_scale_arcsec','fov_deg2','max_trail_arcsec','closure','moon_slit'):
 			setattr(self,k,t.get(k))
 		self._filter_change = t.get('filter_change_s',{})
 
@@ -62,6 +62,30 @@ class Telescope():
 		r = np.asarray(rate_arcsec_min,dtype=float)
 		with np.errstate(divide='ignore'):
 			return np.where(r > 0,60.0 * self.max_trail_arcsec / r,np.inf)
+
+
+def cross_slit(moon_alt,moon_az,az):
+	"""
+	Angle (deg) of the Moon from the vertical plane through azimuth az (the dome slit's direction), measured across
+	the plane: asin(cos(alt) sin(daz)). Broadcasts.
+	"""
+	daz = np.radians(np.asarray(moon_az) - np.asarray(az))
+	return np.degrees(np.arcsin(np.cos(np.radians(moon_alt)) * np.sin(daz)))
+
+
+def in_slit(telescope,moon_alt,moon_az,moon_illum,az):
+	"""
+	Whether the Moon shines into the slit of a dome facing azimuth az (telescope.moon_slit); all False when the zone
+	is not set.
+	"""
+	z = telescope.moon_slit or {}
+	hw = z.get('half_width_deg')
+	if hw is None:
+		return np.zeros(np.broadcast(np.asarray(moon_alt),np.asarray(az)).shape,dtype=bool)
+	daz = (np.asarray(moon_az) - np.asarray(az) + 180) % 360 - 180
+	facing = np.abs(daz) < 90
+	return ((np.asarray(moon_alt) > z.get('min_moon_alt_deg',0.0)) & facing &
+			(np.abs(cross_slit(moon_alt,moon_az,az)) < hw) & (np.asarray(moon_illum) >= z.get('min_illumination',0.0)))
 
 
 def separation(alt0,az0,alt1,az1):
