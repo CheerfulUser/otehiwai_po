@@ -60,6 +60,7 @@ def main():
 	ap.add_argument('--step', type=float, default=120)
 	ap.add_argument('--fps', type=int, default=12)
 	ap.add_argument('--frames', type=int, default=0, help='render only this many frames (preview)')
+	ap.add_argument('--no_encode', action='store_true', help='keep the frames (encode elsewhere)')
 	ap.add_argument('night')
 	a = ap.parse_args()
 	rep = json.load(open(os.path.join(a.replay, f'{a.night}.json')))
@@ -156,8 +157,8 @@ def main():
 			fig.text(0.665, y, name, color='#c7d0dc', fontsize=11)
 			fig.patches.append(plt.Circle((0.652, y + 0.008), 0.006, color=col, transform=fig.transFigure, figure=fig))
 			y -= 0.04
-		fig.text(0.64, y, 'White ring: MOA pointing   Dotted: Moon zone (60°)   Dashed: elevation limit', color='#7f8fa6', fontsize=9)
-		fig.text(0.64, y - 0.035, 'Cloud from the all-sky camera (white = opaque)', color='#7f8fa6', fontsize=9)
+		fig.text(0.64, y, 'White ring: MOA pointing\nDotted: Moon zone (60°)   Dashed: elevation limit (19.5°)\nCloud from the all-sky camera (white = opaque)',
+				 color='#7f8fa6', fontsize=9, va='top')
 		# timeline
 		axt = fig.add_axes([0.06, 0.06, 0.9, 0.15], facecolor='#13233a')
 		hrs = (times - m0) * 24
@@ -185,6 +186,9 @@ def main():
 		plt.close(fig)
 	if a.frames:
 		shutil.copy(os.path.join(tmp, 'f0000.png'), a.out.replace('.mp4', '_first.png'))
+	if a.no_encode:
+		print('frames in', tmp, n, 'frames')
+		return
 	subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-framerate', str(a.fps), '-i', os.path.join(tmp, 'f%04d.png'), '-c:v', 'libx264',
 					'-pix_fmt', 'yuv420p', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', a.out], check=True)
 	shutil.rmtree(tmp)
