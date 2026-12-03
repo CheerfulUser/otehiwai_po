@@ -127,7 +127,9 @@ class Dispatcher():
 		clear_now = ~(op >= self.clear)          # NaN (unknown) does not hold a block back
 		cm = cond.clear_minutes(alt,az)
 		p_clear = np.where(np.isfinite(cm),np.clip(cm * 60.0 / np.maximum(self.dur,1),0,1),1.0)
-		next_ok = ~(cm * 60.0 < self.next_exp + self.tel.readout_s)   # forecast clear for the next exposure (or no forecast)
+		gate = self.cfg.get('dispatch',{}).get('forecast_gate','exposure+readout')
+		need = {'exposure+readout': self.next_exp + self.tel.readout_s,'exposure': self.next_exp,'none': np.zeros_like(self.next_exp)}[gate]
+		next_ok = ~(cm * 60.0 < need)   # forecast clear long enough (or no forecast)
 		feasible = fits & active & clear_now & next_ok & cond.open
 		slew = self.tel.slew_time(self.pointing[0],self.pointing[1],alt,az)
 		fchange = np.array([self.tel.filter_time(self.filter,e[j][0]) for e, j in zip(self.exps,self.p)])

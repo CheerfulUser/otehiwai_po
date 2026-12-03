@@ -77,6 +77,8 @@ def main():
 	ap.add_argument('--archive',required=True)
 	ap.add_argument('--history',required=True)
 	ap.add_argument('--out',required=True)
+	ap.add_argument('--dynamic_only',action='store_true')
+	ap.add_argument('--forecast_gate',help="override dispatch forecast_gate ('exposure+readout', 'exposure', 'none')")
 	ap.add_argument('nights',nargs='+')
 	a = ap.parse_args()
 	os.makedirs(a.out,exist_ok=True)
@@ -87,6 +89,8 @@ def main():
 			print(night,'no archive night',flush=True)
 			continue
 		tel, cfg, m0, m1, reqs = night_requests(night)
+		if a.forecast_gate:
+			cfg['dispatch']['forecast_gate'] = a.forecast_gate
 		dates = sorted({Time(m,format='mjd').iso[:10] for m in (m0 - 0.05,m1)})
 		sky = ArchiveSky(nd,cfg['dispatch']['sky_max_age_s'],cfg['dispatch']['sky_history'],cfg['clear_opacity'])
 		truth = Truth(sky,WeatherRecord(a.history,[Time(m0 - 1,format='mjd').iso[:10]] + dates,cfg['dispatch']['weather_max_age_s']),tel.closure,cfg['clear_opacity'],{'rain': cfg.get('rain_standdown_s',0),'wind': cfg.get('wind_standdown_s',0)})
@@ -97,6 +101,11 @@ def main():
 		t = time.perf_counter()
 		res['dynamic'] = run_dynamic(d,truth,m0,m1)
 		rows.append(summary(night,'dynamic',res['dynamic'],reqs,time.perf_counter() - t))
+		if a.dynamic_only:
+			json.dump({'night': night,'night_mjd': [m0,m1],'n_requests': len(reqs),'blocks': res},open(os.path.join(a.out,f'{night}.json'),'w'),default=float)
+			pd.DataFrame(rows).to_csv(os.path.join(a.out,f'summary_{a.nights[0]}.csv'),index=False)
+			print(night,rows[-1],flush=True)
+			continue
 		d = Dispatcher(tel,reqs,m0,m1,cfg)
 		t = time.perf_counter()
 		plan = projection_plan(d,m0)
