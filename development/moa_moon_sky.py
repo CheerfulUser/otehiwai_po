@@ -3,7 +3,8 @@ MOA sky level against the Moon's position, to set MOA's Moon exclusion zones (Ry
 should be large as data quality is very bad if moonlight directly enters the dome slit").
 For every MOA exposure in the archive (telescope history frames.parquet, MOA/ALERT), chip CHIP only: sky rate (median
 of the central 1024 x 1024 pixels minus the bias, per second) and non-uniformity ((90th - 10th percentile of 16 x 16
-block medians over the chip) / sky), from the header the pointing (AZI, ALT), the dome azimuth (DOMEAZI, 0.1 deg),
+block medians over the chip) / sky), from the header the pointing (AZI, ALT), the dome azimuth (DOMEAZI, 0.1 deg; both azimuths count from south:
+az = 180 - AZI),
 filter and exposure time; the Sun and Moon at mid-exposure (Moon altitude, azimuth, illuminated fraction, distance
 from the pointing, angle from the slit's vertical plane); the all-sky camera's cloud fraction within CLOUD_TOL_S
 (allskycloud archive opacity.csv). Bias: median of the chip's 0 s darks (MOA/DARK/<year>/D*-0-*-<chip>), nearest date.
@@ -118,8 +119,8 @@ def main():
 	d['sky_rate'] = (d.med_center - d.bias) / d.exptime.astype(float)
 	d['nonuniformity'] = (d.p90_block - d.p10_block) / (d.med_block - d.bias)
 	d['sun_alt'], d['moon_alt'], d['moon_az'], d['moon_illum'] = geometry(d.jd_mid.values)
-	d['az'] = d.azi.astype(float) % 360
-	d['dome_az'] = d.domeazi.astype(float) / 10.0
+	d['az'] = (180 - d.azi.astype(float)) % 360                 # header azimuths count from south (checked against RA, Dec: 0.15 deg)
+	d['dome_az'] = (180 - d.domeazi.astype(float) / 10.0) % 360  # DOMEAZI in 0.1 deg, from south (0.9 deg)
 	from otehiwai_po.observatory import separation, cross_slit
 	d['moon_sep'] = separation(d.alt.astype(float),d.az,d.moon_alt,d.moon_az)
 	d['moon_cross_slit'] = cross_slit(d.moon_alt,d.moon_az,d.dome_az)
