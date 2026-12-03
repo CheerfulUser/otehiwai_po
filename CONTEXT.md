@@ -31,3 +31,16 @@
 - Provisional values (to set by programme leads): neo block_s 900, max_unc_fov_fraction 0.5, LOOK filters R only,
   programme shares unset. MOA slew 0.5 deg/s and filter changes 180-240 s are the original
   scheduler's unmeasured values.
+- Wind stand-down (Ryan: "wind margin should be 30 mins"): closed until the wind (and gust where limited) has been
+  under the limit 30 min (wind_standdown_s 1800); with the rain stand-down, false opens 17 -> 3/yr, openings
+  2204 -> 813/yr, 211 dark h/yr (weather/rain_standdown/wind_margin.py). Runner keeps last rain/wind times in its state,
+  seeded from the site history.
+- Moon (Ryan: "the scheduler should also have moon exclusion zones. for MOA this zone should be large as data quality
+  is very bad if moonlight directly enters the dome slit"): observatory.in_slit (Moon above the slit's lower edge,
+  within half_width_deg of the slit's vertical plane, measured across it; facing side only) plus min_moon_deg. MOA
+  values unset until measured: development/moa_moon_sky.py (2,584 MOA exposures, chip 4: sky rate, non-uniformity,
+  Moon geometry from DOMEAZI, camera cloud) running on whetu -> /home/phys/astronomy/rri38/scheduler/moa_moon.
+- 2026-11-27 replay (cloudy; before the stand-downs): dynamic 7 LOOK complete with 4 bad exposures, 2/3 ToOs (16 and
+  96 min); fixed plan 11 with 122 bad; original 10 with 93 bad. Dynamic lost exposures by restarting blocks and
+  thrashed between a ToO and cloud. Fixed (d7f9160): requests keep good exposures across blocks; a block starts only if
+  forecast clear for its next exposure. Runner smoke test passes (wind and rain stand-downs, resume after closure).
