@@ -4,7 +4,7 @@
  "clear_opacity_source": "allskycloud schedule.cell_table / clear_patches default 'clear'",
  "programmes": {
   "neo": {
-   "name": "Hazardous asteroid follow-up (NEOCP)",
+   "name": "Hazardous asteroid follow-up (MPC NEOCP)",
    "telescopes": [
     "moa"
    ],
@@ -18,7 +18,14 @@
    "max_unc_fov_fraction": 0.5,
    "unc_note": "3-sigma position uncertainty within this fraction of the field half-width: to set",
    "poll_s": 600,
-   "share": null
+   "share": null,
+   "list_url": "https://minorplanetcenter.net/iau/NEO/toconfirm_tabular.html",
+   "list_source": "Ryan Ridden, 2026-12-04: the NEOCP tabular page is the normal NEO data stream",
+   "min_score": null,
+   "max_not_seen_days": 2.0,
+   "selection_note": "min_score (digest2) null takes every listed object; max_not_seen_days is a placeholder to set",
+   "ephemeris": "none",
+   "ephemeris_note": "'none': point at the listed position (0.1 min RA, 1 arcmin Dec; the field is 1.5 deg); 'scout': JPL Scout ephemeris from site 474 where available"
   },
   "look": {
    "name": "Active small bodies (LOOK)",

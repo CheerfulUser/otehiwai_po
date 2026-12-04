@@ -1,12 +1,15 @@
 """
-NEA alerts: unconfirmed near-Earth object candidates on the MPC NEOCP, through JPL Scout (one list request, then an
-ephemeris from site 474 for each object kept). Kept: V at or brighter than max_mag, and a 3-sigma position
-uncertainty inside max_unc_fov_fraction of the field half-width. Each becomes a target-of-opportunity request
-(priority 0, interrupts) with exposures short enough not to trail (the telescope's max_trail_arcsec) filling
-block_s.
-Parsing follows the Scout API documentation (ssd-api.jpl.nasa.gov/doc/scout.html); not yet checked against a live
-response.
+NEA alerts from the MPC NEO Confirmation Page (the tabular list, the normal NEO data stream): every object listed,
+optionally above a digest2 score, at V up to max_mag and seen within max_not_seen_days, becomes a target-of-opportunity
+request (priority 0, interrupts) from the time it was added or updated on the list. Pointing: the listed position
+(RA to 0.1 min, Dec to 1 arcmin; enough for a field of a degree or more), or a JPL Scout ephemeris from the site with
+ephemeris 'scout'. Exposures: the telescope's standard exposure (flagged as needing tracking at the object's rate,
+which the list does not give), else the longest that does not trail at the Scout rate; filling block_s.
+Each fetch of the list is kept (cache_dir/neocp_history/<UTC>.json) as a record for replays.
 """
+import json
+import os
+import re
 import numpy as np
 from astropy.time import Time
 from astropy.coordinates import Angle
@@ -15,83 +18,101 @@ from ..request import make_request
 from .cache import cached, get_json
 
 SCOUT_URL = 'https://ssd-api.jpl.nasa.gov/scout.api'
+MONTHS = {m: i + 1 for i, m in enumerate(['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'])}
 
 
-def angle(v,unit):
+def fetch_neocp(url):
 	"""
-	Degrees from a number or a sexagesimal string (unit: u.hourangle or u.deg).
+	The NEOCP tabular list as row dicts (spacer rows dropped).
 	"""
-	try:
-		return float(v) * (15.0 if unit is u.hourangle else 1.0)
-	except (TypeError,ValueError):
-		return Angle(str(v),unit=unit).deg
+	import pandas as pd
+	t = pd.read_html(url)[0]
+	t = t[t['Temp Desig'].notna()]
+	return json.loads(t.to_json(orient='records'))
 
 
-def fetch_list():
-	return get_json(SCOUT_URL)
+def parse_row(r):
+	"""
+	Position (deg), V, digest2 score, days not seen and the time (mjd) the object was added or updated.
+	"""
+	ra = Angle(str(r['R.A.']).replace(' ','h') + 'm').deg
+	sd = str(r['Decl.'])
+	dec = Angle(sd.replace(' ','d',1) + 'm',unit=u.deg).deg
+	year = int(str(r['Discovery']).split()[0])
+	m = re.search(r'(\w{3})\.?\s+([\d.]+)\s*UT',str(r.get('Updated') or ''))
+	when = None
+	if m and m.group(1) in MONTHS:
+		day = float(m.group(2))
+		when = Time(f'{year}-{MONTHS[m.group(1)]:02d}-01T00:00:00',scale='utc').mjd + day - 1
+	num = lambda k: float(r[k]) if r.get(k) is not None and str(r[k]) != 'nan' else np.nan  # noqa: E731
+	return {'name': r['Temp Desig'],'ra': ra,'dec': dec,'V': num('V'),'score': num('Score'),'not_seen': num('Not Seen/dys'),
+			'nobs': num('NObs'),'arc': num('Arc'),'H': num('H'),'updated_mjd': when,'updated': r.get('Updated')}
+
+
+def keep(o,cfg):
+	if not np.isfinite(o['V']) or o['V'] > cfg['max_mag']:
+		return False
+	if cfg.get('min_score') is not None and not (o['score'] >= cfg['min_score']):
+		return False
+	if cfg.get('max_not_seen_days') is not None and np.isfinite(o['not_seen']) and o['not_seen'] > cfg['max_not_seen_days']:
+		return False
+	return True
 
 
 def fetch_ephemeris(name,mpc_code,mjd0,mjd1,step='10m'):
 	"""
-	Scout ephemeris of one object from the site: {'mjd', 'ra', 'dec'} (deg), or None if it cannot be read.
+	Scout ephemeris of one object from the site: {'mjd', 'ra', 'dec'} (deg), or None.
 	"""
 	q = (f'{SCOUT_URL}?tdes={name}&obs-code={mpc_code}&eph-start={Time(mjd0,format="mjd").isot[:19]}'
 		 f'&eph-stop={Time(mjd1,format="mjd").isot[:19]}&eph-step={step}')
 	e = get_json(q)
-	rows = e.get('eph') or []
 	out = {'mjd': [],'ra': [],'dec': []}
-	for r in rows:
-		m = r.get('median',r)
+	for row in e.get('eph') or []:
+		m = row.get('median',row)
 		try:
-			out['mjd'].append(Time(str(r['time']).replace(' ','T')).mjd)
-			out['ra'].append(angle(m['ra'],u.hourangle) if isinstance(m['ra'],str) and ':' in m['ra'] else float(m['ra']))
-			out['dec'].append(angle(m['dec'],u.deg))
+			out['mjd'].append(Time(str(row['time']).replace(' ','T')).mjd)
+			out['ra'].append(Angle(str(m['ra']),unit=u.hourangle).deg if ':' in str(m['ra']) else float(m['ra']))
+			out['dec'].append(Angle(str(m['dec']),unit=u.deg).deg)
 		except (KeyError,ValueError):
 			return None
 	return out if len(out['mjd']) >= 2 else None
 
 
-def select(rows,telescope,cfg):
-	"""
-	Scout rows that can be observed: bright enough, position known well enough for the field.
-	"""
-	half = 60.0 * np.sqrt(telescope.fov_deg2) / 2      # arcmin
-	keep = []
-	for r in rows:
-		try:
-			v, unc = float(r['Vmag']), float(r['unc'])
-		except (KeyError,TypeError,ValueError):
-			continue
-		if v <= cfg['max_mag'] and 3 * unc <= cfg['max_unc_fov_fraction'] * half:
-			keep.append(r)
-	return keep
+def archive(rows,cache_dir,now_mjd):
+	d = os.path.join(cache_dir,'neocp_history')
+	os.makedirs(d,exist_ok=True)
+	p = os.path.join(d,Time(now_mjd,format='mjd').isot[:16].replace(':','') + 'Z.json')
+	if not os.path.exists(p):
+		json.dump(rows,open(p,'w'))
 
 
-def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None):
+def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None,rows=None):
 	"""
-	NEOCP requests for the rest of the night.
+	NEOCP requests for the rest of the night. rows: list rows already in hand (replays), else the cached list.
 	"""
-	lst = cached(cache_dir,'scout',cfg['poll_s'],fetch_list)
-	rows = select(lst.get('data',[]),telescope,cfg)
 	t0 = max(night_mjd0,now_mjd or night_mjd0)
+	if rows is None:
+		rows = cached(cache_dir,'neocp',cfg['poll_s'],lambda: fetch_neocp(cfg['list_url']))
+		archive(rows,cache_dir,now_mjd or t0)
 	out = []
 	for r in rows:
-		name = r['objectName']
-		tr = cached(cache_dir,f'scout_eph_{name}',cfg['poll_s'],
-					lambda: fetch_ephemeris(name,telescope.mpc_code,t0,night_mjd1) or {})
-		if not tr:
-			print(f'neo: no ephemeris for {name}',flush=True)
+		try:
+			o = parse_row(r)
+		except (ValueError,KeyError,IndexError):
 			continue
-		rate = float(r.get('rate') or 0)
-		if telescope.exptime_s:   # the telescope's standard exposure; needs tracking at the object's rate
+		if not keep(o,cfg):
+			continue
+		track = None
+		if cfg.get('ephemeris') == 'scout':
+			track = cached(cache_dir,f"scout_eph_{o['name']}",cfg['poll_s'],lambda: fetch_ephemeris(o['name'],telescope.mpc_code,t0,night_mjd1) or {}) or None
+		if telescope.exptime_s:
 			exp = float(telescope.exptime_s)
 		else:
-			exp = float(min(telescope.max_exptime(rate),cfg.get('max_exptime_s',300)))
-			exp = max(1.0,np.floor(exp))
+			exp = 60.0
 		count = max(1,int(cfg['block_s'] // (exp + telescope.readout_s)))
-		out.append(make_request('neo',name,[{'filter': cfg['filter'],'exptime': exp,'count': count}],cfg['priority'],
-								track=tr,too=cfg['too'],magnitude=float(r['Vmag']),rate=rate,
-								windows=[[t0,night_mjd1]],source='NEOCP via JPL Scout',
-								meta=dict({k: r.get(k) for k in ('neoScore','phaScore','unc','nObs','arc','rating')},
-										  needs_nonsidereal=bool(rate * exp / 60 > telescope.max_trail_arcsec))))
+		pos = dict(track=track) if track else dict(ra=o['ra'],dec=o['dec'])
+		created = o['updated_mjd'] if o['updated_mjd'] is not None else None
+		out.append(make_request('neo',o['name'],[{'filter': cfg['filter'],'exptime': exp,'count': count}],cfg['priority'],
+								too=cfg['too'],magnitude=o['V'],created=created,windows=[[t0,night_mjd1]],source='MPC NEOCP',
+								meta={k: o[k] for k in ('score','not_seen','nobs','arc','H','updated')} | {'needs_nonsidereal': True},**pos))
 	return out

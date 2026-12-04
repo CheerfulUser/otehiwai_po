@@ -44,3 +44,13 @@
   96 min); fixed plan 11 with 122 bad; original 10 with 93 bad. Dynamic lost exposures by restarting blocks and
   thrashed between a ToO and cloud. Fixed (d7f9160): requests keep good exposures across blocks; a block starts only if
   forecast clear for its next exposure. Runner smoke test passes (wind and rain stand-downs, resume after closure).
+- 2026-12-04 NEO stream (Ryan: "for neos this is the normal data stream: https://minorplanetcenter.net/iau/NEO/toconfirm_tabular.html"):
+  sources/neo.py reads the NEOCP tabular list (one table, spacer rows dropped; RA to 0.1 min, Dec to 1 arcmin),
+  keeps V <= 21 and objects seen within max_not_seen_days (2, placeholder), creates each request at its Added/Updated
+  time, points at the listed position (Scout ephemeris optional), 2 x 300 s per 15 min block, flagged as needing
+  non-sidereal tracking; every fetch archived to cache_dir/neocp_history for replays. Tested on the 2026-12-04 list:
+  66 objects, 12 requests.
+- 2026-12-04 other changes: MOA science altitude limit 30 deg (alerts down to 19.5), 300 s exposures, dark limit
+  -12 deg, repeats within each programme, LSST shadow survey programme, shared MOA fields (credited together), weather
+  ends the exposure in progress, forecast gate off. Animations: development/animate_night.py
+  (upgrade_lead/scheduler/test_night/moa_scheduler_2026-11-{16,25}.mp4).
