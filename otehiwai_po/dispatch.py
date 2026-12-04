@@ -69,7 +69,10 @@ class Dispatcher():
 		self.airmass = 1.0 / np.sin(np.radians(np.clip(self.alt,1,90)))
 		lim = lambda key: np.array([r.get(key,getattr(self.tel,key)) for r in reqs],dtype=float)[:,None]
 		moon_sep = separation(self.alt,self.az,g.moon_alt[None,:],g.moon_az[None,:])
-		ok = (self.alt >= lim('min_alt_deg')) & (self.airmass <= lim('max_airmass'))
+		# altitude: routine requests above the science limit, targets of opportunity down to the hard limit
+		sci = self.tel.science_min_alt_deg or self.tel.min_alt_deg
+		amin = np.array([r.get('min_alt_deg',self.tel.min_alt_deg if r.get('too') else sci) for r in reqs],dtype=float)[:,None]
+		ok = (self.alt >= amin) & (self.airmass <= lim('max_airmass'))
 		ok &= g.sun_alt[None,:] <= lim('sun_max_alt_deg')
 		ok &= (moon_sep >= lim('min_moon_deg')) | (g.moon_alt[None,:] < 0)
 		ok &= ~in_slit(self.tel,g.moon_alt[None,:],g.moon_az[None,:],g.moon_illum[None,:],self.az)

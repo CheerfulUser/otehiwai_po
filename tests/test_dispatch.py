@@ -99,3 +99,12 @@ def test_partial_progress_kept():
 	assert len(b2['exposures']) == 1 and not d.done
 	d.record(b2,M0 + 0.23,1,'done')
 	assert d.done[b2['id']] == 1 and d.decide(M0 + 0.24,Conditions())['action'] == 'idle'
+
+
+def test_science_altitude_limit():
+	d = Dispatcher(TEL,[req('low',0.0,-20.0),req('lowtoo',0.0,-20.0,priority=0,too=True,programme='neo')],M0,M1)
+	i = slice(None)
+	a = d.alt[0]
+	band = (a >= TEL.min_alt_deg) & (a < TEL.science_min_alt_deg) & (d.grid.sun_alt <= TEL.sun_max_alt_deg)
+	if band.any():
+		assert not d.static[0, band].any() and d.static[1, band].all()

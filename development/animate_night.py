@@ -160,6 +160,10 @@ def main():
 		rl = 90 - tel.min_alt_deg
 		rim = np.r_[np.c_[rl * np.cos(th), rl * np.sin(th)], np.c_[RMAX * np.cos(th[::-1]), RMAX * np.sin(th[::-1])]]
 		axs.add_patch(plt.Polygon(rim, closed=True, fc='#05080d', alpha=0.6, ec='none', zorder=2))
+		rs = 90 - (tel.science_min_alt_deg or tel.min_alt_deg)
+		band = np.r_[np.c_[rs * np.cos(th), rs * np.sin(th)], np.c_[rl * np.cos(th[::-1]), rl * np.sin(th[::-1])]]
+		axs.add_patch(plt.Polygon(band, closed=True, fc='#05080d', alpha=0.3, ec='none', zorder=2))
+		axs.add_patch(plt.Circle((0, 0), rs, fill=False, ec='#8fa3bd', lw=1.0, ls=(0, (4, 3)), zorder=3))
 		for alt_r in (30, 60):
 			axs.add_patch(plt.Circle((0, 0), 90 - alt_r, fill=False, ec='#8fa3bd', lw=0.7, alpha=0.5, zorder=3))
 			x0, y0 = xy(alt_r, 315)
@@ -237,7 +241,7 @@ def main():
 			fig.lines.append(matplotlib.lines.Line2D([0.478], [yk + 0.012], marker=mk, color=col, ms=(16 if mk == '*' else 10), mec=BG, transform=fig.transFigure))
 			fig.text(0.495, yk, name, color=TEXT, fontsize=13)
 			yk -= 0.042
-		fig.text(0.47, yk + 0.005, 'Gold ring: MOA-II target    Dashed yellow: 60° from the Moon (excluded)\nShaded rim: below the elevation limit',
+		fig.text(0.47, yk + 0.005, 'Gold ring: MOA-II target    Dashed yellow: 60° from the Moon (excluded)\nShaded: below 30° (alerts only), darker below the 19.5° limit',
 				 color=DIM, fontsize=11.5, linespacing=1.5, va='top')
 		# ---- timeline: MOA-II blocks, dome, camera cloud ----
 		axt = fig.add_axes([0.085, 0.055, 0.895, 0.165], facecolor=PANEL)

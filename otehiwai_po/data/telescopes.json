@@ -56,7 +56,9 @@
     "source": "MOA archive: sky 7.3x the moonless level with the Moon 0-10 deg from the slit plane, 5.5x at 10-20 (164 frames, one night and field, all within 45 deg of the Moon, so slit and distance are not separated); set to 20 deg, to revisit with more moonlit nights"
    },
    "exptime_s": 300,
-   "exptime_source": "Ryan Ridden, 2026-12-04: 'MOA needs 5 min exposures to get any reasonable depth'. Moving targets then need non-sidereal tracking (MOA's not yet measured): requests are flagged."
+   "exptime_source": "Ryan Ridden, 2026-12-04: 'MOA needs 5 min exposures to get any reasonable depth'. Moving targets then need non-sidereal tracking (MOA's not yet measured): requests are flagged.",
+   "science_min_alt_deg": 30.0,
+   "science_min_alt_source": "Ryan Ridden, 2026-12-04: data quality is inherently bad below 30 deg; only time-critical alerts (targets of opportunity) go down to min_alt_deg"
   }
  }
 }
