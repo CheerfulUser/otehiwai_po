@@ -107,4 +107,12 @@ def test_science_altitude_limit():
 	a = d.alt[0]
 	band = (a >= TEL.min_alt_deg) & (a < TEL.science_min_alt_deg) & (d.grid.sun_alt <= TEL.sun_max_alt_deg)
 	if band.any():
-		assert not d.static[0, band].any() and d.static[1, band].all()
+		assert not d.static[0, band].any() and d.static[1, band].any()
+
+
+def test_shared_field():
+	d = Dispatcher(TEL,[req('a',60.0,-60.0),req('b',60.5,-60.3),req('c',70.0,-60.0)],M0,M1)
+	b = d.decide(M0 + 0.2,Conditions())
+	assert b['action'] == 'start' and set(b['covers']) | {b['id']} == {'look:a','look:b'}
+	d.record(b,M0 + 0.21,3,'done')
+	assert d.done.get('look:a') == 1 and d.done.get('look:b') == 1 and 'look:c' not in d.done

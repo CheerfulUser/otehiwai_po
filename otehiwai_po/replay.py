@@ -172,12 +172,14 @@ def _exposures(d,blk,t,m1,truth,stop=None):
 def _book(d,blk,start,t,n,g,unk,why,out):
 	r = d.requests[blk['i']]
 	before = d.done.get(r['id'],0)
+	cov_before = {c: d.done.get(c,0) for c in blk.get('covers',[])}
 	d.record(blk,t,n,'done' if why is None else 'aborted',n_good=g)
 	out.append({'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
 				'created_mjd': r.get('created'),'start_mjd': start,'first_exp_mjd': start + blk['overhead_s'] / DAY,'end_mjd': t,
 				'n_exp': n,'n_good': g,'n_unknown': unk,'n_planned': len(blk['exposures']),
 				'good_open_s': float(sum(e[1] for e in blk['exposures'][:n]) * (g / n if n else 0)),
-				'complete': d.done.get(r['id'],0) > before,'stopped': why and (why.get('reason') or why['action'])})
+				'complete': d.done.get(r['id'],0) > before,'stopped': why and (why.get('reason') or why['action']),
+				'covers': blk.get('covers',[]),'covers_completed': [c for c in cov_before if d.done.get(c,0) > cov_before[c]]})
 
 
 def run_dynamic(d,truth,m0,m1):

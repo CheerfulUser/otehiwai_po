@@ -92,6 +92,45 @@ class Dispatcher():
 		self.update_remaining()
 		self.created = np.array([r.get('created') or -np.inf for r in reqs],dtype=float)
 		self.prog = np.array([r['programme'] for r in reqs])
+		self.field_neighbours(reqs,ra[:,nt // 2],dec[:,nt // 2])
+
+	def field_neighbours(self,reqs,ra,dec):
+		"""
+		Which requests can share a pointing: fixed targets with the same first filter and exposure whose separation in
+		RA (times cos dec) and dec both fit in the field side less twice the margin. self.nb (n, n), no self pairs.
+		"""
+		n = len(reqs)
+		self.ra_mid, self.dec_mid = ra, dec
+		if not self.tel.fov_deg2:
+			self.nb = np.zeros((n,n),dtype=bool)
+			self.side = 0.0
+			return
+		self.side = np.sqrt(self.tel.fov_deg2) - 2 * (self.tel.field_margin_deg or 0.0)
+		fixed = np.array(['track' not in r for r in reqs])
+		key = np.array([f"{r['exposures'][0]['filter']}|{r['exposures'][0]['exptime']}" for r in reqs])
+		dra = np.abs((ra[:,None] - ra[None,:] + 180) % 360 - 180) * np.cos(np.radians(0.5 * (dec[:,None] + dec[None,:])))
+		ddec = np.abs(dec[:,None] - dec[None,:])
+		self.nb = (dra <= self.side) & (ddec <= self.side) & fixed[:,None] & fixed[None,:] & (key[:,None] == key[None,:])
+		np.fill_diagonal(self.nb,False)
+
+	def covers(self,b,eligible):
+		"""
+		Requests observed with b in one pointing: eligible neighbours added greedily (highest priority first) while
+		the set still fits in the field. Returns (indices, pointing ra, dec).
+		"""
+		members = [b]
+		cand = np.where(self.nb[b] & eligible)[0]
+		cand = cand[np.argsort(self.prio[cand],kind='stable')]
+		ra0, dec0 = self.ra_mid[b], self.dec_mid[b]
+		for j in cand:
+			ras = np.array([self.ra_mid[k] for k in members + [j]])
+			ras = ra0 + ((ras - ra0 + 180) % 360 - 180)
+			decs = np.array([self.dec_mid[k] for k in members + [j]])
+			if (ras.max() - ras.min()) * np.cos(np.radians(decs.mean())) <= self.side and decs.max() - decs.min() <= self.side:
+				members.append(int(j))
+		ras = ra0 + ((np.array([self.ra_mid[k] for k in members]) - ra0 + 180) % 360 - 180)
+		decs = np.array([self.dec_mid[k] for k in members])
+		return members[1:], float(0.5 * (ras.max() + ras.min()) % 360), float(0.5 * (decs.max() + decs.min()))
 
 	def update_remaining(self):
 		"""
@@ -147,7 +186,10 @@ class Dispatcher():
 			s = progs.get(p,{}).get('share')
 			if s and tot > 0:
 				share[j] = s / max(self.used.get(p,0) / tot,1e-3)
-		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share
+		eligible = active & (self.p == 0) & clear_now   # neighbours that still need a whole visit
+		n_extra = (self.nb & eligible[None,:]).sum(axis=1) if len(self.nb) else np.zeros(n)
+		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share * (1 + n_extra)
+		self._eligible = eligible
 		info = {'opacity': op,'clear_min': cm,'p_clear': p_clear,'overhead_s': over,'urgency': urg,'alt': alt,'az': az}
 		return feasible, merit, info
 
@@ -187,7 +229,8 @@ class Dispatcher():
 
 	def block(self,b,mjd,info):
 		r = self.requests[b]
-		return {'i': b,'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
+		cov, pra, pdec = self.covers(b,getattr(self,'_eligible',np.zeros(len(self.requests),dtype=bool))) if self.p[b] == 0 else ([],None,None)
+		return {'covers': [self.requests[j]['id'] for j in cov],'pointing': [pra,pdec],'i': b,'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
 				'start_mjd': mjd,'overhead_s': float(info['overhead_s'][b]),'duration_s': float(self.dur[b]),
 				'exposures': self.exps[b][self.p[b]:],'alt': float(info['alt'][b]),'az': float(info['az'][b]),
 				'p_clear': float(info['p_clear'][b]),'urgency': float(info['urgency'][b])}
@@ -206,6 +249,17 @@ class Dispatcher():
 			self.done[r['id']] = self.done.get(r['id'],0) + 1
 			self.last[r['id']] = end_mjd
 			self.progress[r['id']] = 0
+		if blk.get('covers'):   # requests in the same field get the same exposures
+			ids = [q['id'] for q in self.requests]
+			for cid in blk['covers']:
+				if cid not in ids:
+					continue
+				j = ids.index(cid)
+				self.progress[cid] = min(self.n_exp[j],self.progress.get(cid,0) + got)
+				if self.progress[cid] >= self.n_exp[j]:
+					self.done[cid] = self.done.get(cid,0) + 1
+					self.last[cid] = end_mjd
+					self.progress[cid] = 0
 		self.update_remaining()
 		self.pointing = (blk['alt'],blk['az'])
 		if exps:

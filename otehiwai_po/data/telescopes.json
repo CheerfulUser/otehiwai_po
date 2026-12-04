@@ -58,7 +58,9 @@
    "exptime_s": 300,
    "exptime_source": "Ryan Ridden, 2026-12-04: 'MOA needs 5 min exposures to get any reasonable depth'. Moving targets then need non-sidereal tracking (MOA's not yet measured): requests are flagged.",
    "science_min_alt_deg": 30.0,
-   "science_min_alt_source": "Ryan Ridden, 2026-12-04: data quality is inherently bad below 30 deg; only time-critical alerts (targets of opportunity) go down to min_alt_deg"
+   "science_min_alt_source": "Ryan Ridden, 2026-12-04: data quality is inherently bad below 30 deg; only time-critical alerts (targets of opportunity) go down to min_alt_deg",
+   "field_margin_deg": 0.05,
+   "field_note": "Requests share a pointing when they fit, with field_margin_deg to spare, in a square of side sqrt(fov_deg2) (1.48 deg; MOA-cam3's chip layout and rotation are not modelled) - Ryan, 2026-12-04: 'many of the LSST targets may be obtained in a single pointing'"
   }
  }
 }

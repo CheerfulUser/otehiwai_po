@@ -198,6 +198,11 @@ def main():
 			b = cur[0]
 			j = ids.index(b['id'])
 			x0, y0 = xy(d.alt[j, i], d.az[j, i])
+			for cid in b.get('covers', []):
+				if cid in ids:
+					jc = ids.index(cid)
+					xc, yc = xy(d.alt[jc, i], d.az[jc, i])
+					axs.plot(xc, yc, 'o', ms=16, mfc='none', mec=MOA_COLOUR, mew=2.0, zorder=7)
 			axs.plot(x0, y0, 'o', ms=30, mfc='none', mec=BG, mew=7, zorder=6)
 			axs.plot(x0, y0, 'o', ms=30, mfc='none', mec=MOA_COLOUR, mew=3.2, zorder=7)
 			lab = b['name'].replace('_', ' ')
@@ -219,7 +224,8 @@ def main():
 				detail = 'slewing and changing filter'
 			else:
 				detail = f"exposure {min(b['n_planned'], int((mjd - b['first_exp_mjd']) * DAY // exp_s) + 1)} of {b['n_planned']}, {e['filter']} {e['exptime']:g} s"
-			head, sub, hcol = f"Observing {b['name'].replace('_', ' ')}", f"{name}: {detail}", MOA_COLOUR
+			more = len(b.get('covers', []))
+			head, sub, hcol = f"Observing {b['name'].replace('_', ' ')}", f"{name}: {detail}" + (f"\n+{more} more target{'s' if more > 1 else ''} in the same field" if more else ''), MOA_COLOUR
 		elif not ok:
 			is_sd = all('stand-down' in x for x in why)
 			head = 'Closed: stand-down' if is_sd else 'Closed: weather'
@@ -241,7 +247,7 @@ def main():
 			fig.lines.append(matplotlib.lines.Line2D([0.478], [yk + 0.012], marker=mk, color=col, ms=(16 if mk == '*' else 10), mec=BG, transform=fig.transFigure))
 			fig.text(0.495, yk, name, color=TEXT, fontsize=13)
 			yk -= 0.042
-		fig.text(0.47, yk + 0.005, 'Gold ring: MOA-II target    Dashed yellow: 60° from the Moon (excluded)\nShaded: below 30° (alerts only), darker below the 19.5° limit',
+		fig.text(0.47, yk + 0.005, 'Gold rings: MOA-II target (small: others in the same field)    Dashed yellow: 60° from the Moon\nShaded: below 30° (alerts only), darker below the 19.5° limit',
 				 color=DIM, fontsize=11.5, linespacing=1.5, va='top')
 		# ---- timeline: MOA-II blocks, dome, camera cloud ----
 		axt = fig.add_axes([0.085, 0.055, 0.895, 0.165], facecolor=PANEL)
