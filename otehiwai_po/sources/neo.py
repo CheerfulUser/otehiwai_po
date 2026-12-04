@@ -116,3 +116,23 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None,rows=Non
 								too=cfg['too'],magnitude=o['V'],created=created,windows=[[t0,night_mjd1]],source='MPC NEOCP',
 								meta={k: o[k] for k in ('score','not_seen','nobs','arc','H','updated')} | {'needs_nonsidereal': True},**pos))
 	return out
+
+
+def main():
+	"""
+	Fetch the NEOCP list once and archive it (for cron every 10 min): python -m otehiwai_po.sources.neo --archive <dir>
+	"""
+	import argparse
+	from ..observatory import load_config
+	ap = argparse.ArgumentParser()
+	ap.add_argument('--archive',required=True)
+	a = ap.parse_args()
+	cfg = load_config('programmes.json')['programmes']['neo']
+	now = Time.now().mjd
+	rows = fetch_neocp(cfg['list_url'])
+	archive(rows,a.archive,now)
+	print(Time(now,format='mjd').isot[:19] + 'Z',len(rows),'objects',flush=True)
+
+
+if __name__ == '__main__':
+	main()
