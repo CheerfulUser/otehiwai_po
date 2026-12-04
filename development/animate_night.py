@@ -33,7 +33,7 @@ from otehiwai_po.replay import ArchiveSky, WeatherRecord, mjd_s
 from otehiwai_po.conditions import SkyMap, decode_plane, weather_open
 from otehiwai_po.observatory import in_slit
 
-PROG = {'look': ('LOOK comets', '#8e63c9', 'o'), 'fink': ('Fink / LSST', '#2a9d8f', 'o'), 'neo': ('NEO alert', '#e4572e', '*'),
+PROG = {'look': ('LOOK comets', '#8e63c9', 'o'), 'fink': ('Fink / LSST', '#2a9d8f', 'o'), 'neo': ('NEO alert (simulated)', '#e4572e', '*'),
 		'lsst_shadow': ('LSST shadow survey', '#6c8ebf', 's')}
 MOA_COLOUR = '#d9af54'   # MOA-II's colour on the site monitor
 NZ = 'Pacific/Auckland'
@@ -234,20 +234,20 @@ def main():
 		else:
 			head, sub, hcol = 'Open, waiting', 'no target is clear for its next exposure', DIM
 		fig.text(0.47, 0.79, head, color=hcol, fontsize=19, weight='bold')
-		fig.text(0.47, 0.745, sub, color=TEXT, fontsize=13, wrap=True)
+		fig.text(0.47, 0.765, sub, color=TEXT, fontsize=13, va='top', linespacing=1.4)
 		lines = []
 		if w is not None:
 			lines.append(f"Wind {w.get('wind_speed_kmh', 0):.0f} km/h (closes above {tel.closure.get('wind_speed_kmh')}), gusts {w.get('wind_gust_kmh', 0):.0f}")
 			lines.append(f"Humidity {w.get('humidity_pct', 0):.0f} % (closes above {tel.closure.get('humidity_pct')}), " + ('no rain' if not w.get('rain_rate_mm_h') else f"rain {w['rain_rate_mm_h']:.1f} mm/h"))
 		lines.append(f"All-sky camera: {100 * cf.cloud_fraction.values[np.argmin(np.abs(cf_mjd - mjd))]:.0f} % of the sky cloudy" if kf is not None else 'All-sky camera: no frame (twilight or missing)')
-		fig.text(0.47, 0.665, '\n'.join(lines), color=TEXT, fontsize=13, linespacing=1.55, va='top')
-		yk = 0.505
+		fig.text(0.47, 0.685, '\n'.join(lines), color=TEXT, fontsize=13, linespacing=1.55, va='top')
+		yk = 0.535
 		for key in present:
 			name, col, mk = PROG[key]
 			fig.lines.append(matplotlib.lines.Line2D([0.478], [yk + 0.012], marker=mk, color=col, ms=(16 if mk == '*' else 10), mec=BG, transform=fig.transFigure))
 			fig.text(0.495, yk, name, color=TEXT, fontsize=13)
-			yk -= 0.042
-		fig.text(0.47, yk + 0.005, 'Gold rings: MOA-II target (small: others in the same field)    Dashed yellow: 60° from the Moon\nShaded: below 30° (alerts only), darker below the 19.5° limit',
+			yk -= 0.038
+		fig.text(0.47, yk + 0.005, 'Gold rings: MOA-II target (small: others in the same field)\nDashed yellow: 60° from the Moon (excluded)\nShaded: below 30° (alerts only), darker below 19.5°',
 				 color=DIM, fontsize=11.5, linespacing=1.5, va='top')
 		# ---- timeline: MOA-II blocks, dome, camera cloud ----
 		axt = fig.add_axes([0.085, 0.055, 0.895, 0.165], facecolor=PANEL)
