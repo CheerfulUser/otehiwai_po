@@ -151,6 +151,10 @@ def main():
 			im = axs.imshow(np.ma.masked_invalid(op), cmap=CLOUD_CMAP, vmin=0, vmax=1, extent=(-RMAX, RMAX, -RMAX, RMAX),
 							origin='lower', interpolation='bilinear', zorder=1)
 			im.set_clip_path(disc)
+		else:   # no camera frame: grey, so it is not read as clear sky
+			axs.add_patch(plt.Circle((0, 0), RMAX, color='#3a4250', zorder=1))
+			axs.text(0, 0, 'no camera frame', color=TEXT, fontsize=14, ha='center', va='center', zorder=3,
+					 bbox=dict(boxstyle='round,pad=0.3', fc=BG, ec='none', alpha=0.7))
 		# below the elevation limit: shaded rim
 		th = np.linspace(0, 2 * np.pi, 361)
 		rl = 90 - tel.min_alt_deg
@@ -192,8 +196,12 @@ def main():
 			x0, y0 = xy(d.alt[j, i], d.az[j, i])
 			axs.plot(x0, y0, 'o', ms=30, mfc='none', mec=BG, mew=7, zorder=6)
 			axs.plot(x0, y0, 'o', ms=30, mfc='none', mec=MOA_COLOUR, mew=3.2, zorder=7)
-			axs.text(x0 + (7 if x0 < 30 else -7), y0 + 7, b['name'].replace('_', ' '), color=BG, fontsize=12, weight='bold',
-					 ha='left' if x0 < 30 else 'right', zorder=9, bbox=dict(boxstyle='round,pad=0.3', fc=MOA_COLOUR, ec='none'))
+			lab = b['name'].replace('_', ' ')
+			if lab.startswith('LSST ') and len(lab) > 14:
+				lab = 'LSST …' + lab[-6:]
+			right = x0 < 0   # label towards the map's centre line, never past the map edge
+			axs.text(x0 + (7 if right else -7), y0 + 7, lab, color=BG, fontsize=12, weight='bold', ha='left' if right else 'right',
+					 zorder=9, clip_on=True, bbox=dict(boxstyle='round,pad=0.3', fc=MOA_COLOUR, ec='none'))
 		# ---- text panel ----
 		tl = pd.Timestamp(Time(mjd, format='mjd').datetime).tz_localize('UTC').tz_convert(NZ)
 		fig.text(0.47, 0.925, 'MOA-II dynamic scheduler', color=TEXT, fontsize=22, weight='bold')
@@ -221,7 +229,7 @@ def main():
 		if w is not None:
 			lines.append(f"Wind {w.get('wind_speed_kmh', 0):.0f} km/h (closes above {tel.closure.get('wind_speed_kmh')}), gusts {w.get('wind_gust_kmh', 0):.0f}")
 			lines.append(f"Humidity {w.get('humidity_pct', 0):.0f} % (closes above {tel.closure.get('humidity_pct')}), " + ('no rain' if not w.get('rain_rate_mm_h') else f"rain {w['rain_rate_mm_h']:.1f} mm/h"))
-		lines.append(f"All-sky camera: {100 * cf.cloud_fraction.values[np.argmin(np.abs(cf_mjd - mjd))]:.0f} % of the sky cloudy" if kf is not None else 'All-sky camera: no dark frame yet')
+		lines.append(f"All-sky camera: {100 * cf.cloud_fraction.values[np.argmin(np.abs(cf_mjd - mjd))]:.0f} % of the sky cloudy" if kf is not None else 'All-sky camera: no frame (twilight or missing)')
 		fig.text(0.47, 0.665, '\n'.join(lines), color=TEXT, fontsize=13, linespacing=1.55, va='top')
 		yk = 0.505
 		for key in present:
