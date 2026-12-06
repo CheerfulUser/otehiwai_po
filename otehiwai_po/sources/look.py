@@ -1,6 +1,7 @@
 """
 LOOK project comets (LCO NEOexchange LOOK page): the active list with the original scheduler's magnitude, declination
-and name priorities, exposures from its exposure-time relation capped by trailing, one visit per night.
+and name priorities, exposures from the telescope's detector model (exptime.py) at the programme's target S/N, or
+the original exposure-time relation without one, capped by trailing, one visit per night.
 Comets move slowly (rates of order 1 "/min, a few arcmin in a night), so each is placed at the page's position.
 """
 import numpy as np
@@ -67,7 +68,11 @@ def requests(telescope,cfg,cache_dir,table=None,created=None):
 		if telescope.exptime_s:   # the telescope's standard exposure (MOA: 300 s for depth)
 			exp = int(telescope.exptime_s)
 		else:
-			exp = min(rough_exptime(v),float(telescope.max_exptime(rate)),300)
+			# measured detector model where there is one (B&C), else the original relation; the longest over the
+			# programme's filters so every band reaches the target S/N
+			model = [telescope.exptime(v,cfg['snr'],f) for f in cfg['filters']]
+			want = max(m for m in model if m is not None) if any(m is not None for m in model) else rough_exptime(v)
+			exp = min(want,float(telescope.max_exptime(rate)),300)
 			exp = int(ALLOWED_EXPTIME[int(np.argmin(np.abs(np.array(ALLOWED_EXPTIME) - exp)))])
 		count = max(1,int(priority_time(pr) / (exp + telescope.readout_s)))
 		exps = [{'filter': f,'exptime': exp,'count': count} for f in cfg['filters']]

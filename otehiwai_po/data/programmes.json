@@ -36,6 +36,8 @@
    "max_mag": 22.0,
    "min_mag": 12.0,
    "max_dec_deg": 15,
+   "snr": 10,
+   "snr_note": "Target S/N per exposure on a point source of the listed V magnitude for telescopes with a detector model (B&C: exptime.py); 10 matches the former rough_exptime relation at V 19-20 (S/N 9-13): to set by the programme lead. The listed V is a total magnitude; an extended coma reaches a lower S/N.",
    "mag_source": "look_targets.scrub_look_targets (maglim 22, bright limit 12, dec < 15)",
    "name_priority": [
     [
