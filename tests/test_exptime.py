@@ -23,4 +23,14 @@ def test_conditions_and_airmass():
 	assert BC.exptime(19.0,10,'g',sky_mag=22.0) < t0            # darker sky, shorter
 	assert BC.exptime(19.0,10,'g',fwhm_arcsec=4.0) > t0         # worse seeing, longer
 	assert BC.exptime(19.0,10,'g',airmass=2.0) > t0             # extinction
-	assert Telescope('moa').exptime(19.0,10,'R') is None
+	assert Telescope('moa').exptime(19.0,10,'I') is None            # no I model
+
+
+def test_moa_detector_model():
+	tel = Telescope("moa")
+	assert tel.detector['bands']['R']['zp0_1adu_s'] == 24.048
+	# a 300 s MOA-R exposure at the median sky and seeing reaches S/N 10 near 21st magnitude
+	m10 = limiting_magnitude(10, 300, 'R', tel.detector)
+	assert 20.5 < m10 < 21.8, m10
+	assert tel.exptime(19.0, 10, 'R') < tel.exptime(20.0, 10, 'R')
+	assert tel.exptime(19.0, 10, 'I') is None
