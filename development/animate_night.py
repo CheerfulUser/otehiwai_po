@@ -221,7 +221,9 @@ def main():
 			e = r['exposures'][0]
 			exp_s = e['exptime'] + tel.readout_s
 			if mjd < b['first_exp_mjd']:
-				detail = 'slewing and changing filter'
+				prev = [q for q in blocks if q['end_mjd'] <= b['start_mjd'] and q.get('n_exp',0) > 0]
+				pf = d.requests[ids.index(max(prev,key=lambda q: q['end_mjd'])['id'])]['exposures'][-1]['filter'] if prev else None
+				detail = 'slewing and changing filter' if pf is not None and pf != e['filter'] else 'slewing'
 			else:
 				detail = f"exposure {min(b['n_planned'], int((mjd - b['first_exp_mjd']) * DAY // exp_s) + 1)} of {b['n_planned']}, {e['filter']} {e['exptime']:g} s"
 			more = len(b.get('covers', []))
@@ -280,7 +282,7 @@ def main():
 			fig.patches.append(Rectangle((x, 0.232), 0.012, 0.018, color=col, transform=fig.transFigure, figure=fig))
 			fig.text(x + 0.016, 0.233, lab, color=DIM, fontsize=11)
 			x += 0.03 + 0.0075 * len(lab)
-		fig.text(x + 0.01, 0.233, 'MOA-II bars: pale = slew and filter change, solid = exposures', color=DIM, fontsize=11)
+		fig.text(x + 0.01, 0.233, 'MOA-II bars: pale = slew (and filter change if any), solid = exposures', color=DIM, fontsize=11)
 		fig.savefig(os.path.join(tmp, f'f{k:04d}.png'), dpi=100, facecolor=fig.get_facecolor())
 		plt.close(fig)
 	if a.at:
