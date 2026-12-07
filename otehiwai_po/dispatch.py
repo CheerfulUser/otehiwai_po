@@ -176,6 +176,7 @@ class Dispatcher():
 		slew = self.tel.slew_time(self.pointing[0],self.pointing[1],alt,az)
 		fchange = np.array([self.tel.filter_time(self.filter,e[j][0]) for e, j in zip(self.exps,self.p)])
 		over = slew + fchange
+		feasible &= mjd + (over + self.dur) / DAY <= self.mjd1   # the whole block, with its set-up, ends by the end of the night
 		eff = self.open_s / (self.dur + over)
 		left = (self.cs[:,-1] - self.cs[:,i]) * self.step_s
 		urg = np.clip(self.dur / np.maximum(left,self.step_s),0,1)
