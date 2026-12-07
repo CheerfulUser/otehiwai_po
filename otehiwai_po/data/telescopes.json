@@ -11,11 +11,9 @@
     "moa": {
       "name": "1.8 m MOA-II",
       "filters": [
-        "V",
-        "R",
-        "I"
+        "R"
       ],
-      "filters_source": "Requirements doc: filters V, MOA-R, I only; MOA-R is 'R' as in SchedulerMTJOHN.MOA_transitioner",
+      "filters_source": "Ryan Ridden, 2026-12-08: 'we will only ever use R on moa'; MOA-V and I exist on the wheel (requirements doc) and the V detector model is kept for reference",
       "min_alt_deg": 19.5,
       "min_alt_source": "Requirements doc, Each telescope: elevation limit 19.5 deg",
       "max_airmass": 2.5,
@@ -128,7 +126,7 @@
         "r",
         "i"
       ],
-      "filters_source": "Octans archive frames 2026 (SDSS g, r, i)",
+      "filters_source": "Ryan Ridden, 2026-12-08: 'the sloan set on B&C' (g, r, i measured; u and z not characterised); Octans archive frames 2026",
       "pixel_scale_arcsec": 0.696,
       "pixel_scale_source": "Header XPIXSZ 13.5 um, FOCALLEN 4000 mm: 206.265 x 13.5 / 4000",
       "note": "Detector and band model only (exptime from the measured S/N model, exptime.py); operating limits, overheads and closure rules not yet entered, so this telescope is not scheduled.",
