@@ -3,8 +3,9 @@ Replays MOA nights with the recorded all-sky cloud and weather, comparing the dy
 made at the start of the night (the dispatcher's projection) and the original scheduler (astroplan PriorityScheduler
 with the MOA set-up), on the same requests: LOOK comets and Fink alerts from the cached lists (replay_inputs.py),
 plus N_TOO synthetic NEOCP-like targets of opportunity per night (seeded by the night) arriving at random times on
-targets observable for at least an hour (programme 'neo' settings: R, exposures that do not trail at TOO_RATE,
-filling block_s). Every exposure is judged against the recorded conditions (otehiwai_po.replay).
+targets observable for at least an hour (programme 'neo' settings: R, exposures from the detector model at the
+programme's target S/N on a synthetic V drawn uniformly over TOO_MAG, within the trailing limit at TOO_RATE, filling
+block_s; the V draws use their own generator so positions and arrival times match earlier replays). Every exposure is judged against the recorded conditions (otehiwai_po.replay).
 Writes <out>/<night>.json (all blocks of each scheduler) and <out>/summary.csv.
 Run: python replay_moa.py --archive <allskycloud out dir> --history <site monitor history> --out <dir> NIGHT [NIGHT ...]
 """
@@ -17,11 +18,13 @@ import pandas as pd
 from replay_inputs import night_requests
 from otehiwai_po.dispatch import Dispatcher, DAY
 from otehiwai_po.request import make_request
+from otehiwai_po.exptime import exposures
 from otehiwai_po.replay import ArchiveSky, WeatherRecord, Truth, run_dynamic, run_plan, projection_plan, astroplan_plan
 from astropy.time import Time
 
 N_TOO = 3
 TOO_RATE = 10.0     # "/min, a typical fast NEOCP candidate (synthetic)
+TOO_MAG = (18.0,21.0)   # V of the synthetic candidates, up to the programme's max_mag 21
 LEGACY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),'otehiwai_po')
 
 
@@ -31,9 +34,8 @@ def inject(d,tel,cfg,m0,m1,seed):
 	target a random grid direction observable (static limits) for the hour after arrival.
 	"""
 	rng = np.random.default_rng(seed)
+	rmag = np.random.default_rng(seed + 1)
 	c = cfg['programmes']['neo']
-	exp = float(tel.exptime_s) if tel.exptime_s else float(np.floor(min(tel.max_exptime(TOO_RATE),300)))
-	count = max(1,int(c['block_s'] // (exp + tel.readout_s)))
 	g = d.grid
 	ra_try, dec_try = rng.uniform(0,360,400), np.degrees(np.arcsin(rng.uniform(-1,np.sin(np.radians(20)),400)))
 	from otehiwai_po.observatory import precess
@@ -48,8 +50,10 @@ def inject(d,tel,cfg,m0,m1,seed):
 		if not len(ok):
 			continue
 		q = int(rng.choice(ok))
-		out.append(make_request('neo',f'TOO{k + 1}',[{'filter': c['filter'],'exptime': exp,'count': count}],0,ra=ra_try[q],
-								dec=dec_try[q],too=True,rate=TOO_RATE,created=tc,windows=[[tc,m1]],source='synthetic'))
+		v = float(rmag.uniform(*TOO_MAG))
+		exps = exposures(tel,[c['filter']],v,c['snr'],block_s=c['block_s'],rate=TOO_RATE)
+		out.append(make_request('neo',f'TOO{k + 1}',exps,0,ra=ra_try[q],dec=dec_try[q],too=True,rate=TOO_RATE,magnitude=v,
+								created=tc,windows=[[tc,m1]],source='synthetic'))
 	return out
 
 

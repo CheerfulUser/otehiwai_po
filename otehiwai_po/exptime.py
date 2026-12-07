@@ -63,7 +63,8 @@ def plan(telescope,band,magnitude,snr_target,rate=None,depth_mag=None,airmass=1.
 	Exposure for one band of a request: the time reaching snr_target on a point source of the given magnitude from
 	the telescope's detector model, within the telescope's shortest and longest exposures and the trailing limit for a
 	moving target (rate in "/min); without a magnitude, the time reaching snr_target at depth_mag; without a model for
-	the band, the original magnitude relation (utilly.rough_exptime). Returns a dict with exptime (s, whole seconds),
+	the band, the original magnitude relation (utilly.rough_exptime). Returns a dict with exptime (s, whole seconds
+rounded up),
 	snr (predicted at that exposure, None without a model), snr_target and basis ('model', 'depth', 'rough'), and
 	'limit' naming the cap that applied ('max', 'trail', 'min') if any.
 	"""
@@ -88,7 +89,7 @@ def plan(telescope,band,magnitude,snr_target,rate=None,depth_mag=None,airmass=1.
 			want, limit = trail, 'trail'
 	if telescope.min_exptime_s is not None and want < telescope.min_exptime_s:
 		want, limit = float(telescope.min_exptime_s), 'min'
-	t = max(1,int(round(want)))
+	t = max(1,int(np.ceil(want - 1e-6)))   # round up so the target S/N is reached
 	pred = float(snr(mag,t,band,det,airmass=airmass,**conditions)) if (det is not None and mag is not None) else None
 	return {'exptime': t,'snr': pred,'snr_target': float(snr_target),'basis': basis,'limit': limit}
 
