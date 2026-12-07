@@ -205,6 +205,8 @@ def run_dynamic(d,truth,m0,m1):
 			return None if s['action'] == 'continue' else s
 		t, n, g, unk, why = _exposures(d,blk,t,m1,truth,stop)
 		_book(d,blk,start,t,n,g,unk,why,out)
+		if n == 0 and t <= start:   # nothing ran and no time passed: wait a step before deciding again
+			t = start + d.step_s / DAY
 		if why is not None and why['action'] == 'interrupt':
 			pending = dict(why,start_mjd=t)
 	return out
