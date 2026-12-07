@@ -1,18 +1,17 @@
 """
 LOOK project comets (LCO NEOexchange LOOK page): the active list with the original scheduler's magnitude, declination
-and name priorities, exposures from the telescope's detector model (exptime.py) at the programme's target S/N, or
-the original exposure-time relation without one, capped by trailing, one visit per night.
+and name priorities, exposures from the telescope's detector model (exptime.plan) at the programme's target S/N
+within the telescope's exposure limits and the trailing limit, one visit per night.
 Comets move slowly (rates of order 1 "/min, a few arcmin in a night), so each is placed at the page's position.
 """
 import numpy as np
 from astropy.coordinates import SkyCoord
 import astropy.units as u
 from ..request import make_request
-from ..utilly import rough_exptime
+from ..exptime import exposures
 from .cache import cached
 
 LOOK_URL = 'https://neoexchange.lco.global/lookproject/'
-ALLOWED_EXPTIME = [20,30,60,120,300]  # look_targets.round_look_exposures
 
 
 def fetch_look():
@@ -65,17 +64,8 @@ def requests(telescope,cfg,cache_dir,table=None,created=None):
 			ra, dec = float(row['R.A.']), float(row['Dec.'])
 		rate = float(row['Rate ("/min)'])
 		pr = row.get('priority') or look_priority(row,cfg)
-		if telescope.exptime_s:   # the telescope's standard exposure (MOA: 300 s for depth)
-			exp = int(telescope.exptime_s)
-		else:
-			# measured detector model where there is one (B&C), else the original relation; the longest over the
-			# programme's filters so every band reaches the target S/N
-			model = [telescope.exptime(v,cfg['snr'],f) for f in cfg['filters']]
-			want = max(m for m in model if m is not None) if any(m is not None for m in model) else rough_exptime(v)
-			exp = min(want,float(telescope.max_exptime(rate)),300)
-			exp = int(ALLOWED_EXPTIME[int(np.argmin(np.abs(np.array(ALLOWED_EXPTIME) - exp)))])
-		count = max(1,int(priority_time(pr) / (exp + telescope.readout_s)))
-		exps = [{'filter': f,'exptime': exp,'count': count} for f in cfg['filters']]
+		exps = exposures(telescope,cfg['filters'],v,cfg['snr'],block_s=priority_time(pr),rate=rate)
+		exp = exps[0]['exptime']
 		meta = {'needs_nonsidereal': bool(rate * exp / 60 > telescope.max_trail_arcsec)} if telescope.max_trail_arcsec else {}
 		out.append(make_request('look',str(row['Target Name']),exps,pr,ra=ra,dec=dec,magnitude=v,rate=rate,
 								visits=cfg['visits_per_night'],cadence_s=None,created=created,source='LOOK',meta=meta))

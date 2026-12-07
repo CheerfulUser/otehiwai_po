@@ -3,8 +3,9 @@ NEA alerts from the MPC NEO Confirmation Page (the tabular list, the normal NEO 
 optionally above a digest2 score, at V up to max_mag and seen within max_not_seen_days, becomes a target-of-opportunity
 request (priority 0, interrupts) from the time it was added or updated on the list. Pointing: the listed position
 (RA to 0.1 min, Dec to 1 arcmin; enough for a field of a degree or more), or a JPL Scout ephemeris from the site with
-ephemeris 'scout'. Exposures: the telescope's standard exposure (flagged as needing tracking at the object's rate,
-which the list does not give), else the longest that does not trail at the Scout rate; filling block_s.
+ephemeris 'scout'. Exposures from the detector model at the programme's target S/N on the listed V (exptime.plan),
+within the telescope's exposure limits, filling block_s; flagged as needing tracking at the object's rate, which the
+list does not give.
 Each fetch of the list is kept (cache_dir/neocp_history/<UTC>.json) as a record for replays.
 """
 import json
@@ -15,6 +16,7 @@ from astropy.time import Time
 from astropy.coordinates import Angle
 import astropy.units as u
 from ..request import make_request
+from ..exptime import exposures
 from .cache import cached, get_json
 
 SCOUT_URL = 'https://ssd-api.jpl.nasa.gov/scout.api'
@@ -105,14 +107,10 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None,rows=Non
 		track = None
 		if cfg.get('ephemeris') == 'scout':
 			track = cached(cache_dir,f"scout_eph_{o['name']}",cfg['poll_s'],lambda: fetch_ephemeris(o['name'],telescope.mpc_code,t0,night_mjd1) or {}) or None
-		if telescope.exptime_s:
-			exp = float(telescope.exptime_s)
-		else:
-			exp = 60.0
-		count = max(1,int(cfg['block_s'] // (exp + telescope.readout_s)))
+		exps = exposures(telescope,[cfg['filter']],o['V'],cfg['snr'],block_s=cfg['block_s'],rate=o.get('rate'))
 		pos = dict(track=track) if track else dict(ra=o['ra'],dec=o['dec'])
 		created = o['updated_mjd'] if o['updated_mjd'] is not None else None
-		out.append(make_request('neo',o['name'],[{'filter': cfg['filter'],'exptime': exp,'count': count}],cfg['priority'],
+		out.append(make_request('neo',o['name'],exps,cfg['priority'],
 								too=cfg['too'],magnitude=o['V'],created=created,windows=[[t0,night_mjd1]],source='MPC NEOCP',
 								meta={k: o[k] for k in ('score','not_seen','nobs','arc','H','updated')} | {'needs_nonsidereal': True},**pos))
 	return out

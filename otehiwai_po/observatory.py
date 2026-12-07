@@ -34,7 +34,7 @@ class Telescope():
 		self.mpc_code = s.get('mpc_code')
 		self.location = EarthLocation(lat=s['lat_deg'] * u.deg,lon=s['lon_deg'] * u.deg,height=s['height_m'] * u.m)
 		for k in ('filters','min_alt_deg','max_airmass','sun_max_alt_deg','min_moon_deg','readout_s','slew_deg_s',
-				  'settle_s','pixel_scale_arcsec','fov_deg2','max_trail_arcsec','closure','moon_slit','exptime_s','science_min_alt_deg','field_margin_deg',
+				  'settle_s','pixel_scale_arcsec','fov_deg2','max_trail_arcsec','closure','moon_slit','max_exptime_s','min_exptime_s','science_min_alt_deg','field_margin_deg',
 				  'detector'):
 			setattr(self,k,t.get(k))
 		self._filter_change = t.get('filter_change_s',{})
@@ -65,6 +65,15 @@ class Telescope():
 			return None
 		from .exptime import exptime
 		return float(exptime(mag,snr,band,self.detector,**conditions))
+
+	def snr(self,mag,exptime_s,band,**conditions):
+		"""
+		Predicted S/N of a point source of AB magnitude mag in exptime_s in band; None without a model.
+		"""
+		if not self.detector or band not in self.detector.get('bands',{}):
+			return None
+		from .exptime import snr
+		return float(snr(mag,exptime_s,band,self.detector,**conditions))
 
 	def max_exptime(self,rate_arcsec_min):
 		"""

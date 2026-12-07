@@ -56,3 +56,51 @@ def limiting_magnitude(snr_target,exptime_s,band,det,sky_mag=None,fwhm_arcsec=No
 	V = n_eff * (sky * t / g + rn**2)
 	S = (n2 / g + np.sqrt(n2**2 / g**2 + 4 * n2 * V)) / 2
 	return zp - 2.5 * np.log10(S / t)
+
+
+def plan(telescope,band,magnitude,snr_target,rate=None,depth_mag=None,airmass=1.2,**conditions):
+	"""
+	Exposure for one band of a request: the time reaching snr_target on a point source of the given magnitude from
+	the telescope's detector model, within the telescope's shortest and longest exposures and the trailing limit for a
+	moving target (rate in "/min); without a magnitude, the time reaching snr_target at depth_mag; without a model for
+	the band, the original magnitude relation (utilly.rough_exptime). Returns a dict with exptime (s, whole seconds),
+	snr (predicted at that exposure, None without a model), snr_target and basis ('model', 'depth', 'rough'), and
+	'limit' naming the cap that applied ('max', 'trail', 'min') if any.
+	"""
+	from .utilly import rough_exptime
+	mag = magnitude if magnitude is not None else depth_mag
+	det = telescope.detector if telescope.detector and band in telescope.detector.get('bands',{}) else None
+	if det is not None and mag is not None:
+		want = float(exptime(mag,snr_target,band,det,airmass=airmass,**conditions))
+		basis = 'model' if magnitude is not None else 'depth'
+	elif mag is not None:
+		want = float(rough_exptime(mag))
+		basis = 'rough'
+	else:
+		want = float(telescope.max_exptime_s)
+		basis = 'depth'
+	limit = None
+	if telescope.max_exptime_s is not None and want > telescope.max_exptime_s:
+		want, limit = float(telescope.max_exptime_s), 'max'
+	if rate is not None and rate > 0:
+		trail = float(telescope.max_exptime(rate))
+		if want > trail:
+			want, limit = trail, 'trail'
+	if telescope.min_exptime_s is not None and want < telescope.min_exptime_s:
+		want, limit = float(telescope.min_exptime_s), 'min'
+	t = max(1,int(round(want)))
+	pred = float(snr(mag,t,band,det,airmass=airmass,**conditions)) if (det is not None and mag is not None) else None
+	return {'exptime': t,'snr': pred,'snr_target': float(snr_target),'basis': basis,'limit': limit}
+
+
+def exposures(telescope,bands,magnitude,snr_target,count=None,block_s=None,rate=None,depth_mag=None,**conditions):
+	"""
+	The exposure list of a request over bands, each from plan(); count per band, or as many as fit block_s with the
+	readout. Every exposure carries its predicted and target S/N and the basis of its time.
+	"""
+	out = []
+	for b in bands:
+		p = plan(telescope,b,magnitude,snr_target,rate=rate,depth_mag=depth_mag,**conditions)
+		n = count if count is not None else max(1,int(block_s // (p['exptime'] + telescope.readout_s)))
+		out.append({'filter': b,'exptime': p['exptime'],'count': int(n),'snr': p['snr'],'snr_target': p['snr_target'],'basis': p['basis'],'limit': p['limit']})
+	return out
