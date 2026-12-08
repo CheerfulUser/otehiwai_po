@@ -128,7 +128,9 @@
    "dome": {
     "move_s": null,
     "move_note": "Time for the dome to open or close: to set. Until then a move counts as done when the telescope's status file reports the shutter in the new state, or after one scheduler step without a status file."
-   }
+   },
+   "nonsidereal_tracking": false,
+   "nonsidereal_note": "Ryan Ridden 2026-12-09: 'the scheduler either needs to clearly state non sidereal tracking, or limit exposure times to below trailing'. Not confirmed for this telescope, so moving targets are planned for sidereal tracking: each exposure is capped at the trailing limit (max_trail_arcsec at the target's rate). Set true once non-sidereal tracking works; the schedule then states the rates to track at and lifts the cap."
   },
   "bc": {
    "name": "0.6 m Boller & Chivens with Octans (FLI, 2048 x 2048)",
@@ -263,7 +265,9 @@
    "dome": {
     "move_s": null,
     "move_note": "Time for the dome to open or close: to set. Until then a move counts as done when the telescope's status file reports the shutter in the new state, or after one scheduler step without a status file."
-   }
+   },
+   "nonsidereal_tracking": false,
+   "nonsidereal_note": "Ryan Ridden 2026-12-09: 'the scheduler either needs to clearly state non sidereal tracking, or limit exposure times to below trailing'. Not confirmed for this telescope, so moving targets are planned for sidereal tracking: each exposure is capped at the trailing limit (max_trail_arcsec at the target's rate). Set true once non-sidereal tracking works; the schedule then states the rates to track at and lifts the cap."
   }
  }
 }

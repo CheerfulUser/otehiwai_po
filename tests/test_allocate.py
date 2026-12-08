@@ -81,3 +81,18 @@ def test_night_date_changes_at_one_pm_local():
 	# winter (NZST, UTC+12): the same local clock time
 	assert night_date(datetime(2026,7,9,0,59,tzinfo=timezone.utc)) == '2026-07-08'     # 12:59 NZST
 	assert night_date(datetime(2026,7,9,1,0,tzinfo=timezone.utc)) == '2026-07-09'      # 13:00 NZST
+
+
+def test_moving_target_exposures_within_the_trailing_limit():
+	import numpy as np
+	from otehiwai_po.observatory import Telescope
+	from otehiwai_po.exptime import exposures
+	from otehiwai_po.sources.neo import track_rate
+	m = np.arange(5) * 10 / 1440   # a track moving 51.3"/min in Dec (C46XY11 on 2026-12-08)
+	assert abs(track_rate({'mjd': list(61382.4 + m),'ra': [338.88] * 5,'dec': list(-13.6 - 51.3 / 3600 * np.arange(5) * 10)},61382.41) - 51.3) < 0.01
+	t = Telescope('bc')
+	assert t.nonsidereal_tracking is False
+	e = exposures(t,['r'],20.6,5,count=3,rate=51.3)[0]
+	assert e['exptime'] <= 60 * t.max_trail_arcsec / 51.3 and e['limit'] == 'trail'   # 2 s: under 2" of trail, not the 294 s taken
+	t.nonsidereal_tracking = True
+	assert exposures(t,['r'],20.6,5,count=3,rate=51.3)[0]['exptime'] > 60   # tracking the object: no trailing cap

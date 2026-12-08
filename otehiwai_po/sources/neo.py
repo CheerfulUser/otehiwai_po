@@ -118,6 +118,17 @@ def archive(rows,cache_dir,now_mjd):
 		json.dump(rows,open(p,'w'))
 
 
+def track_rate(track,mjd):
+	"""Sky rate ("/min) of a moving target at mjd from its ephemeris track ({'mjd', 'ra', 'dec'}), or None."""
+	m = np.asarray(track.get('mjd',[]),float)
+	if len(m) < 2:
+		return None
+	i = int(np.clip(np.searchsorted(m,mjd),1,len(m) - 1))
+	ra0, ra1, d0, d1 = track['ra'][i - 1],track['ra'][i],track['dec'][i - 1],track['dec'][i]
+	dra = ((ra1 - ra0 + 180) % 360 - 180) * np.cos(np.radians((d0 + d1) / 2))
+	return float(np.hypot(dra,d1 - d0) * 3600 / ((m[i] - m[i - 1]) * 1440))
+
+
 def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None,rows=None):
 	"""
 	NEOCP requests for the rest of the night. rows: list rows already in hand (replays), else the cached list.
@@ -151,12 +162,16 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None,rows=Non
 		track = None
 		if cfg.get('ephemeris') == 'scout':
 			track = cached(cache_dir,f"scout_eph_{o['name']}",cfg['poll_s'],lambda: fetch_ephemeris(o['name'],telescope.mpc_code,t0,night_mjd1) or {}) or None
-		exps = exposures(telescope,bands_for(cfg,telescope),o['V'],snr_for(cfg,telescope),block_s=cfg['block_s'],rate=o.get('rate'))
+		rate = track_rate(track,t0) if track else o.get('rate')   # the NEOCP list gives none: the Scout track's
+		exps = exposures(telescope,bands_for(cfg,telescope),o['V'],snr_for(cfg,telescope),block_s=cfg['block_s'],rate=rate)
+		longest = max((e['exptime'] for e in exps),default=0)
+		nonsid = bool(rate and telescope.nonsidereal_tracking and telescope.max_trail_arcsec and rate * longest / 60 > telescope.max_trail_arcsec)
 		pos = dict(track=track) if track else dict(ra=o['ra'],dec=o['dec'])
 		created = o['updated_mjd'] if o['updated_mjd'] is not None else None
 		out.append(make_request('neo',o['name'],exps,cfg['priority'],
 								too=cfg['too'],magnitude=o['V'],created=created,windows=[[t0,night_mjd1]],source='MPC NEOCP',
-								meta={k: o[k] for k in ('score','not_seen','nobs','arc','H','updated')} | {'needs_nonsidereal': True,'unc3_arcmin': unc3},**pos))
+								meta={k: o[k] for k in ('score','not_seen','nobs','arc','H','updated')} | {'needs_nonsidereal': nonsid,'rate_arcsec_min': rate,'unc3_arcmin': unc3},
+								rate=rate,**pos))
 	return out
 
 

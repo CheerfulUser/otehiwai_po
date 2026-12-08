@@ -530,6 +530,11 @@ class Runner():
 			ra1, dec1 = (float(x[0]) for x in positions(r,[mjd + 10 / 1440]))
 			out['rate_ra_arcsec_min'] = ((ra1 - ra + 180) % 360 - 180) * np.cos(np.radians(dec)) * 3600 / 10
 			out['rate_dec_arcsec_min'] = (dec1 - dec) * 3600 / 10
+		rate = r.get('rate') or (np.hypot(out['rate_ra_arcsec_min'],out['rate_dec_arcsec_min']) if 'rate_ra_arcsec_min' in out else None)
+		if rate:   # how to track it: non-sidereally where the telescope can and the exposures would trail, else sidereally within the trailing limit
+			nonsid = bool((r.get('meta') or {}).get('needs_nonsidereal'))
+			out['tracking'] = {'mode': 'non-sidereal' if nonsid else 'sidereal','rate_arcsec_min': float(rate),
+							   'max_trail_arcsec': self.tel.max_trail_arcsec,'trail_limit_s': None if nonsid else float(self.tel.max_exptime(rate))}
 		j = min(max(d.grid.index(mjd),0),len(d.grid.mjd) - 1)
 		alt, az = float(d.alt[i,j]), float(d.az[i,j])
 		out.update(alt_deg=alt,az_deg=az,airmass=float(d.airmass[i,j]) if alt > 0 else None,
