@@ -29,10 +29,12 @@ def test_altaz_matches_astropy():
 
 
 def test_weather_closure():
-	assert weather_open({'wind_speed_kmh': 20,'humidity_pct': 50,'rain_rate_mm_h': 0},TEL.closure)[0]
-	ok, why = weather_open({'wind_speed_kmh': 40,'humidity_pct': 50,'rain_rate_mm_h': 0},TEL.closure)
+	assert weather_open({'wind_speed_kmh': 20,'wind_gust_kmh': 25,'humidity_pct': 50,'rain_rate_mm_h': 0},TEL.closure)[0]
+	ok, why = weather_open({'wind_speed_kmh': 20,'wind_gust_kmh': 50,'humidity_pct': 50,'rain_rate_mm_h': 0},TEL.closure)
+	assert not ok and why == ['wind_gust_kmh 50 > 46']   # MOA gust limit
+	ok, why = weather_open({'wind_speed_kmh': 40,'wind_gust_kmh': 45,'humidity_pct': 50,'rain_rate_mm_h': 0},TEL.closure)
 	assert not ok and 'wind' in why[0]
-	assert not weather_open({'wind_speed_kmh': 20,'rain_rate_mm_h': 0},TEL.closure)[0]  # humidity missing
+	assert not weather_open({'wind_speed_kmh': 20,'wind_gust_kmh': 25,'rain_rate_mm_h': 0},TEL.closure)[0]  # humidity missing
 
 
 def test_priority_then_interrupt_and_cloud_abort():
@@ -69,7 +71,7 @@ def test_projection_leaves_state():
 
 
 def test_standdowns():
-	w = {'wind_speed_kmh': 10,'humidity_pct': 80,'rain_rate_mm_h': 0}
+	w = {'wind_speed_kmh': 10,'wind_gust_kmh': 15,'humidity_pct': 80,'rain_rate_mm_h': 0}
 	sd = {'rain': 1800,'wind': 1800}
 	assert not weather_open(w,TEL.closure,{'rain': 600},sd)[0]
 	assert weather_open(w,TEL.closure,{'rain': 1900},sd)[0]

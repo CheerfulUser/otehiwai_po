@@ -42,9 +42,10 @@
    "max_trail_source": "Requirements doc: drift smaller than the star image, 2 arcsec until the seeing is measured; MOA non-sidereal tracking not yet measured, so moving targets are taken sidereally",
    "closure": {
     "wind_speed_kmh": 36,
+    "wind_gust_kmh": 46,
     "humidity_pct": 95,
     "rain": true,
-    "source": "MOA observing manual Jul 2026 (viewer config.json closure_rules)"
+    "source": "MOA observing manual Jul 2026: wind 10 m/s (36 km/h), 95% RH, rain; gust 10 km/h above the wind limit as for the B&C (Ryan Ridden 2026-12-09: 'set gust limit 10kph higher like for the bc') (viewer config.json closure_rules)"
    },
    "moon_slit": {
     "half_width_deg": 20.0,
