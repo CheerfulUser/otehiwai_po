@@ -108,6 +108,7 @@ One JSON object, rewritten every 30 s. Times are ISO UTC (`2026-12-08T09:40:12Z`
 | `visits_left`, `cadence_s` | Visits still wanted tonight; seconds between visits |
 | `allocation` | `telescope`; `reason`, the full reason this telescope has the target; and `reason_short`, a short version for display, for example `MOA only`, `bright enough for B&C` or `B&C short of S/N` |
 | `alt_deg`, `az_deg`, `airmass`, `moon_sep_deg` | At the start (deg) |
+| `cloud_table` | The exposure per band at cloud extinctions of 0, 0.25, 0.5, 0.75, 1, 1.5 and 2 mag, as `[mag, {band: {exptime, snr, snr_target, basis, limit}}]`, from the exposure time calculator. Interpolate at the cloud on the target's line of sight to get its exposures under that cloud |
 | `source`, `links` | Where the request came from, and links to its public pages (`label`, `url`): MPC NEOCP and JPL Scout for NEOCP objects, the JPL small-body database and the LOOK list for LOOK targets, the Fink LSST portal for alerts, and Rubin's deep-drilling field page for the LSST shadow |
 | `window_end_utc`, `last_night` | End of the target's observing window; `true` if tonight is its last night |
 
