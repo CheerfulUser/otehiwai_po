@@ -52,3 +52,21 @@ def test_standard_exposure_times():
 	assert standard(13.2,L) == 20 and standard(20,L) == 20 and standard(130,L,hi=300) == 180
 	assert standard(130,L,hi=150) == 120   # the next step passes the trailing limit: the one below
 	assert standard(0.4,L) == 1 and standard(13.2,None) == 14
+
+
+def test_cloud_handover_standby_copies():
+	# a bright Fink alert (priority 1) and a bright LOOK comet (priority 5), both bright enough for the B&C
+	pools = {}
+	for t, bands in (('moa',['R']),('bc',['g','r','i'])):
+		T = Telescope(t)
+		m0, m1 = night_bounds(T,DATE)
+		reqs = [make_request(prog,name,exposures(T,bands,15.5,10,count=1),prio,ra=60.0,dec=-45.0,magnitude=15.5)
+				for prog, name, prio in (('fink','Alert',1),('look','Comet',5))]
+		pools[t] = {'telescope': t,'date': DATE,'night_mjd': [m0,m1],'built_mjd': m0,'requests': reqs,'errors': {}}
+	p = allocate(pools,handover={'max_priority': 1,'last_night': True})
+	bc = {r['name']: r for r in p['bc']['requests']}
+	moa = {r['name']: r for r in p['moa']['requests']}
+	assert set(bc) == {'Alert','Comet'} and bc['Alert']['handover'] == 'moa' and 'handover' not in bc['Comet']
+	assert set(moa) == {'Alert'} and moa['Alert']['standby']['for'] == 'bc' and moa['Alert']['id'] == bc['Alert']['id']
+	assert [e['filter'] for e in moa['Alert']['exposures']] == ['R']
+	assert [e['filter'] for e in moa['Alert']['standby']['request']['exposures']] == ['g','r','i']

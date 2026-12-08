@@ -133,6 +133,11 @@ class Dispatcher():
 								 for r in reqs],dtype=float)
 		self.n_exp = np.array([len(e) for e in self.exps])
 		self.prio = np.array([r['priority'] for r in reqs])
+		# cloud handover (allocate): standby copies wait for cloud that stops the small telescope; handed-over requests
+		# leave the small telescope then
+		self.standby = np.array([bool(r.get('standby')) for r in reqs])
+		self.handover = np.array([bool(r.get('handover')) for r in reqs])
+		self._blocked_cache = {}
 		self.first_exp = np.array([e[0][1] for e in self.exps])
 		self.update_remaining()
 		self.created = np.array([r.get('created') or -np.inf for r in reqs],dtype=float)
@@ -234,6 +239,58 @@ class Dispatcher():
 		self._cloud_cache[key] = out
 		return out
 
+	def small_blocked(self,i,ext):
+		"""
+		Whether cloud of ext mag on request i's line of sight stops the small telescope it was allocated to (its own
+		telescope for a handed-over request, the one named in a standby copy) reaching the request's S/N in some band
+		within that telescope's exposure and trailing limits (exptime.plan on the source dimmed by the cloud), or
+		makes the line of sight unusable (max_extinction_mag). False for requests without a handover.
+		"""
+		r = self.requests[i]
+		if r.get('standby'):
+			tel, src = self._telescope(r['standby']['for']), r['standby']['request']
+		elif r.get('handover'):
+			tel, src = self.tel, r
+		else:
+			return False
+		key = (i,round(float(ext),2))
+		if key in self._blocked_cache:
+			return self._blocked_cache[key]
+		from .exptime import plan
+		out = self.max_ext is not None and ext > self.max_ext
+		pc = self.cfg.get('programmes',{}).get(src.get('programme',r['programme']),{})
+		for e in src.get('exposures',[]):
+			b, target = e['filter'], e.get('snr_target')
+			mag = src.get('magnitude')
+			if out or not (tel.detector and b in tel.detector.get('bands',{}) and target) or (mag is None and pc.get('depth_mag') is None):
+				continue
+			q = plan(tel,b,mag + ext if mag is not None else None,target,rate=src.get('rate'),
+					 depth_mag=None if mag is not None else pc['depth_mag'] + ext)
+			out = q['snr'] is not None and q['snr'] < target - 1e-6
+		self._blocked_cache[key] = out
+		return out
+
+	def reaches(self,i,ext):
+		"""
+		Whether this telescope reaches request i's S/N in every band through ext mag of cloud (cloud_plan); a band
+		without a detector model or S/N target falls back to the max_extinction_mag limit.
+		"""
+		cp = self.cloud_plan(i,ext)
+		ok = True
+		for b in cp.values():
+			if b['snr'] is None or b['snr_target'] is None:
+				ok &= self.max_ext is None or ext <= self.max_ext
+			else:
+				ok &= b['snr'] >= b['snr_target'] - 1e-6
+		return bool(ok)
+
+	def _telescope(self,name):
+		if not hasattr(self,'_tels'):
+			self._tels = {}
+		if name not in self._tels:
+			self._tels[name] = Telescope(name)
+		return self._tels[name]
+
 	def cloud_times(self,i,ext):
 		"""Request i's remaining exposures as (filter, exptime) under ext mag of cloud (cloud_plan)."""
 		cp = self.cloud_plan(i,ext)
@@ -253,6 +310,10 @@ class Dispatcher():
 		op = cond.opacity(alt,az)
 		ext, scale = self.extinction_scale(op)
 		clear_now = ext <= self.max_ext if self.max_ext is not None else ~(op >= self.clear)   # unknown does not hold a block back
+		# a standby copy (cloud handover) is for cloud heavier than the small telescope works through: usable while this
+		# telescope still reaches its S/N (exposure time calculator), not up to max_extinction_mag
+		if self.standby.any():
+			clear_now = clear_now | np.array([bool(self.standby[j]) and self.reaches(j,ext[j]) for j in range(n)])
 		# exposures lengthened under thin cloud by the exposure time calculator: the open-shutter time and the block's
 		# duration grow by the same seconds
 		thin = clear_now & (ext >= 0.005)
@@ -269,6 +330,10 @@ class Dispatcher():
 		cad = np.array([r.get('cadence_s') or 0 for r in self.requests],dtype=float)
 		lastv = np.array([self.last.get(r['id'],-np.inf) for r in self.requests])
 		active &= (mjd - lastv) * DAY >= cad
+		if self.standby.any() or self.handover.any():
+			blocked = np.array([self.small_blocked(j,ext[j]) if (self.standby[j] or self.handover[j]) else False for j in range(n)])
+			active &= ~(self.standby & ~blocked)   # a standby copy only while the cloud stops the small telescope
+			active &= ~(self.handover & blocked)   # which then leaves the request to the large one
 		cm = cond.clear_minutes(alt,az)
 		p_clear = np.where(np.isfinite(cm),np.clip(cm * 60.0 / np.maximum(dur,1),0,1),1.0)
 		gate = self.cfg.get('dispatch',{}).get('forecast_gate','exposure+readout')
@@ -394,8 +459,13 @@ class Dispatcher():
 			j = current['i']
 			op = cond.opacity(self.alt[j:j + 1,self.grid.index(mjd)],self.az[j:j + 1,self.grid.index(mjd)])
 			ext = float(self.extinction_scale(op)[0][0])
-			if (ext > self.max_ext) if self.max_ext is not None else (op[0] >= self.clear):
+			if self.standby[j]:
+				if not self.reaches(j,ext):
+					return {'action': 'abort','reason': f"cloud too thick for the target's S/N ({ext:.2f} mag extinction)"}
+			elif (ext > self.max_ext) if self.max_ext is not None else (op[0] >= self.clear):
 				return {'action': 'abort','reason': f'cloud on target ({ext:.2f} mag extinction)'}
+			if self.handover[j] and self.small_blocked(j,ext):
+				return {'action': 'abort','reason': f"cloud too thick for the target's S/N ({ext:.2f} mag extinction): handed to {self.requests[j]['handover']}"}
 			if self.prio[j] != 0:
 				b, info = self.best(mjd,cond,exclude=(self.requests[j]['id'],))
 				if b is not None and self.prio[b] == 0:

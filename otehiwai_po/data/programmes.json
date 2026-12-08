@@ -317,6 +317,11 @@
    "moa",
    "bc"
   ],
-  "note": "Ryan Ridden, 2026-12-08: 'moa and B&C should not have the same targets. targets should be allocated on what filters are needed, snr, and brightness of the source'. Each request goes to one telescope (otehiwai_po.allocate): a request only one telescope can take goes there; otherwise the B&C when its exposures reach the programme's S/N in every band it would use (g, r, i) within its exposure and trailing limits (a source bright enough for the 0.6 m), else MOA (R). Built jointly by python -m otehiwai_po.pool --telescope moa,bc."
+  "note": "Ryan Ridden, 2026-12-08: 'moa and B&C should not have the same targets. targets should be allocated on what filters are needed, snr, and brightness of the source'. Each request goes to one telescope (otehiwai_po.allocate): a request only one telescope can take goes there; otherwise the B&C when its exposures reach the programme's S/N in every band it would use (g, r, i) within its exposure and trailing limits (a source bright enough for the 0.6 m), else MOA (R). Built jointly by python -m otehiwai_po.pool --telescope moa,bc.",
+  "cloud_handover": {
+   "max_priority": 1,
+   "last_night": true,
+   "note": "Ryan Ridden, 2026-12-09: 'when under heavy cloud high priority b&c targets should switch to the moa que'. A request allocated to the B&C with priority <= max_priority (targets of opportunity 0, Fink 1), or on the last night of its window, also stands by in MOA's pool. Heavy cloud is judged per request and per moment: the cloud on its line of sight stops the B&C reaching the request's S/N within its exposure limits (exposure time calculator), or is beyond max_extinction_mag, so MOA takes it and the B&C leaves it. MOA keeps a standby copy usable while it still reaches the S/N through the cloud (1.8 m against 0.61 m: 2.35 mag more light), not only up to max_extinction_mag. max_priority 1 is provisional."
+  }
  }
 }

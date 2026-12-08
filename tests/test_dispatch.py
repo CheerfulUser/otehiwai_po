@@ -116,3 +116,36 @@ def test_shared_field():
 	assert b['action'] == 'start' and set(b['covers']) | {b['id']} == {'look:a','look:b'}
 	d.record(b,M0 + 0.21,3,'done')
 	assert d.done.get('look:a') == 1 and d.done.get('look:b') == 1 and 'look:c' not in d.done
+
+
+def test_cloud_handover_moa_takes_bc_target_under_heavy_cloud():
+	from otehiwai_po.exptime import exposures
+	from otehiwai_po.allocate import allocate
+	pools = {}
+	for t, bands in (('moa',['R']),('bc',['g','r','i'])):
+		T = Telescope(t)
+		m0, m1 = night_bounds(T,'2026-11-30')
+		r = make_request('fink','Alert',exposures(T,bands,16.5,10,count=1),1,ra=60.0,dec=-45.0,magnitude=16.5)
+		pools[t] = {'telescope': t,'date': '2026-11-30','night_mjd': [m0,m1],'built_mjd': m0,'requests': [r],'errors': {}}
+	allocate(pools,handover={'max_priority': 1})
+	dm = Dispatcher('moa',pools['moa']['requests'],*pools['moa']['night_mjd'])
+	db = Dispatcher('bc',pools['bc']['requests'],*pools['bc']['night_mjd'])
+	t = max(dm.grid.mjd[0],db.grid.mjd[0]) + 0.15
+	sky = lambda ext: SkyMap(np.full((64,64),1 - 10 ** (-0.4 * ext)),75.0,0.0)
+	# clear: the B&C observes it, MOA's standby copy waits
+	assert db.candidates(t,Conditions(sky=sky(0.0)))[0][0] and not dm.candidates(t,Conditions(sky=sky(0.0)))[0][0]
+	# heavy cloud (1.5 mag, beyond max_extinction_mag and beyond the B&C's S/N): MOA takes it, the B&C leaves it
+	assert not db.candidates(t,Conditions(sky=sky(1.5)))[0][0]
+	assert dm.candidates(t,Conditions(sky=sky(1.5)))[0][0] and dm.decide(t,Conditions(sky=sky(1.5)))['name'] == 'Alert'
+	# cloud too thick for MOA as well: nobody
+	assert not dm.candidates(t,Conditions(sky=sky(9.0)))[0][0]
+
+
+def test_history_refresh_sees_other_telescope_visits(tmp_path):
+	from otehiwai_po.history import History
+	path = str(tmp_path / 'history.jsonl')
+	a, b = History(path), History(path)
+	a.add({'kind': 'visit','mjd': 1.0,'programme': 'fink','key': 'fink:X','id': 'x1','name': 'X','n_good': 3,'telescope': 'moa'})
+	new = b.refresh(skip_telescope='bc')
+	assert [r['id'] for r in new] == ['x1'] and b.refresh(skip_telescope='bc') == []
+	assert a.refresh(skip_telescope='moa') == []   # its own record is not taken twice

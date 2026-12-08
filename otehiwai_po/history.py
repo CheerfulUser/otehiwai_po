@@ -31,9 +31,33 @@ class History():
 		"""
 		self.path = path
 		self.records = list(records or [])
+		self._offset = 0
 		if path and os.path.exists(path):
 			with open(path) as f:
 				self.records += [json.loads(l) for l in f if l.strip()]
+				self._offset = f.tell()
+
+	def refresh(self,skip_telescope=None):
+		"""
+		Records appended to the file since it was last read (by another telescope's runner sharing it), added here and
+		returned; records of skip_telescope (this runner's own, already held) are passed over. A partly written last
+		line is left for the next refresh.
+		"""
+		if not self.path or not os.path.exists(self.path):
+			return []
+		new = []
+		with open(self.path) as f:
+			f.seek(self._offset)
+			for line in iter(f.readline,''):
+				if not line.endswith('\n'):
+					break
+				self._offset = f.tell()
+				if line.strip():
+					r = json.loads(line)
+					if skip_telescope is None or r.get('telescope') != skip_telescope:
+						new.append(r)
+		self.records += new
+		return new
 
 	def add(self,rec):
 		self.records.append(rec)

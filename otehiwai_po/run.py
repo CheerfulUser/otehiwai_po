@@ -255,6 +255,20 @@ class Runner():
 						   'min_moon_deg': t.min_moon_deg,'moon_slit': t.moon_slit,'sun_max_alt_deg': t.sun_max_alt_deg,
 						   'closure': t.closure,'clear_opacity': d.clear,'windshield': t.windshield}}
 
+	def others_done(self):
+		"""
+		Visits the other telescopes completed since the last step (the shared observing record): a request also in
+		this pool (a cloud handover's standby copy, or the request it stands in for) counts as done here, so it is not
+		observed twice.
+		"""
+		d = self.dsp
+		ids = {r['id'] for r in d.requests}
+		for rec in d.history.refresh(skip_telescope=self.tel.name):
+			if rec.get('kind') == 'visit' and rec.get('id') in ids:
+				d.done[rec['id']] = d.done.get(rec['id'],0) + 1
+				d.last[rec['id']] = rec['mjd']
+				d.last_key[rec['key']] = rec['mjd']
+
 	def step(self,now_s=None):
 		now_s = now_s or time.time()
 		mjd = Time(now_s,format='unix').mjd
@@ -264,6 +278,7 @@ class Runner():
 		cond = live_conditions(self.viewer,self.tel.closure,now_s,**{k: self.cfg['dispatch'][k] for k in ('weather_max_age_s','sky_max_age_s')},
 							   clear=d.clear,last=self.last,standdown=standdowns(self.cfg))
 		self.ingest(mjd)
+		self.others_done()
 		if self.current is not None:
 			st = self.executor(mjd)
 			if st != 'running':

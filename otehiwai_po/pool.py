@@ -68,7 +68,7 @@ def main():
 	if len(pools) > 1:
 		from .allocate import allocate
 		alloc = load_config('programmes.json').get('allocation',{})
-		allocate(pools,small=alloc.get('small','bc'),large=alloc.get('large','moa'))
+		allocate(pools,small=alloc.get('small','bc'),large=alloc.get('large','moa'),handover=alloc.get('cloud_handover'))
 	os.makedirs(a.out,exist_ok=True)
 	for name, p in pools.items():
 		path = os.path.join(a.out,f'pool_{name}.json')
