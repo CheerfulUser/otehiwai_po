@@ -55,6 +55,8 @@ class Runner():
 		self.date = None
 		self.current = None
 		self.last = None
+		self.prev_order = None   # request ids of the previous step's block and queue, in order
+		self.jumped = {}         # alert or target-of-opportunity request id -> when it jumped the queue
 
 	def update_last(self,now_s):
 		"""
@@ -202,10 +204,15 @@ class Runner():
 			block = dict(c,start_utc=iso(c['start_mjd']),end_utc=iso(c['start_mjd'] + (c['overhead_s'] + c['duration_s']) / DAY),
 						 setup=self.describe(c['i'],max(mjd,c['start_mjd'])),covers_names=[d.requests[ids[x]]['name'] for x in c.get('covers',[]) if x in ids],
 						 pointing_hms=sexagesimal(*c['pointing']) if c.get('pointing') and c['pointing'][0] is not None else None)
+		order = ([self.current['id']] if self.current is not None else []) + [q['id'] for q in queue if q['id'] in ids]
+		self.flag_jumps(order,mjd)
+		if block is not None:
+			block['jumped_utc'] = self.jumped.get(block['id'])
 		out = {'utc': iso(mjd),'telescope': self.tel.name,'telescope_name': self.tel.config.get('name'),'action': dec['action'],
 			   'reason': dec.get('reason') or dec.get('reasons'),'block': block,
 			   'conditions': cond.summary(),'sky': self.sky(mjd),
-			   'queue': [dict(q,start_utc=iso(q['start_mjd']),end_utc=iso(q['end_mjd']),setup=self.describe(ids[q['id']],q['start_mjd']))
+			   'queue': [dict(q,start_utc=iso(q['start_mjd']),end_utc=iso(q['end_mjd']),setup=self.describe(ids[q['id']],q['start_mjd']),
+							  jumped_utc=self.jumped.get(q['id']))
 						 for q in queue if q['id'] in ids],
 			   'tonight': d.log,'used_s': d.used,'pool_built_utc': iso(self.pool_mjd),
 			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
@@ -215,6 +222,29 @@ class Runner():
 			f.write(json.dumps({k: out[k] for k in ('utc','action','reason')} | {'block': self.current and self.current['id']}) + '\n')
 		self.save()
 		return out
+
+	def flag_jumps(self,order,mjd):
+		"""
+		Alerts and targets of opportunity (too requests, or programmes in the dispatch config's alert_programmes) that
+		jumped the queue: new ahead of a target already planned, or moved ahead of their place in the previous step's
+		plan. A flag stays until the request leaves the plan (observed or dropped). The first step only records the order.
+		"""
+		d = self.dsp
+		alerts = set(self.cfg['dispatch'].get('alert_programmes',['neo','fink','inbox']))
+		byid = {r['id']: r for r in d.requests}
+		if self.prev_order is not None:
+			prev = {k: i for i, k in enumerate(self.prev_order)}
+			for i, k in enumerate(order):
+				r = byid.get(k)
+				if r is None or k in self.jumped or not (r.get('too') or r['programme'] in alerts):
+					continue
+				ahead = order[i + 1:]
+				new_ahead = k not in prev and any(x in prev for x in ahead)
+				moved = k in prev and any(x in prev and prev[x] < prev[k] for x in ahead)
+				if new_ahead or moved:
+					self.jumped[k] = iso(mjd)
+		self.jumped = {k: v for k, v in self.jumped.items() if k in order}
+		self.prev_order = order
 
 	def exposures_done(self,mjd):
 		c = self.current
