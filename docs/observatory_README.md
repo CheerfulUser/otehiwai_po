@@ -61,8 +61,9 @@ One JSON object, rewritten every 30 s. Times are ISO UTC (`2026-12-08T09:40:12Z`
 | `utc` | When this decision was made |
 | `telescope`, `telescope_name` | `moa` or `bc`, and its full name |
 | `night` | The night's date (as in the file name) |
-| `action` | The advice now: `start` (begin `block`), `continue` (keep observing `block`), `interrupt` (stop the running block and start `block`, for a target of opportunity), `abort` (stop: cloud on the target), `close` (weather limit; see `reason`) or `idle` (nothing observable, or outside the night) |
+| `action` | The advice now: `start` (begin `block`), `continue` (keep observing `block`), `interrupt` (stop the running block and start `block`, for a target of opportunity), `abort` (stop: cloud on the target), `close` (weather limit; see `reason`), `calibrate` (take the darks in `calibration`: the science queue has cleared) or `idle` (nothing observable, or outside the night) |
 | `reason` | Why, for `close`, `abort`, `interrupt` and `idle` (text or a list of texts) |
+| `calibration` | Darks for tonight's completed observations: `status` (`none`, `pending`, `running`, `done`), `active` (the set to take now, while calibrating) and `sets`, one per exposure time of the completed observations: `id` (the block_id to report them under, e.g. `calibration:darks-60s`), `name`, `exptime`, `count` (10), `done` (reported good), `duration_s` and `status`. They start once the science queue has cleared (no block running, none planned), whatever the weather (dome closed); science that turns up first goes ahead and the darks resume after it |
 | `block` | The block to observe now (see below), or `null` |
 | `queue` | The plan for the rest of the night if it stays clear, in order (see below). The first entry is the next block |
 | `conditions` | `open` (weather allows observing), `reasons` (limits reached), `weather` (the weather record used), `sky_utc_s` (time of the cloud map used), `forecast` (whether a clear-sky forecast was available) |

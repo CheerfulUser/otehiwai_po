@@ -257,6 +257,21 @@
    "time_limit_h": null,
    "time_limit_start": null,
    "note": "Ryan Ridden, 2026-12-08: 'make a program MJO-E00 which is for unscheduled engineering observations'. Never scheduled (no requests; pool skips scheduled false). Observers report engineering frames in the night's observation file with block_id 'engineering:<label>' (e.g. 'engineering:focus-run'); good exposure time is booked to MJO-E00 in the observing record and tonight's totals, and kept out of the share balance between programmes."
+  },
+  "calibration": {
+   "name": "Calibration (end-of-night darks)",
+   "programme_id": "MJO-C00",
+   "telescopes": [
+    "moa",
+    "bc"
+   ],
+   "scheduled": false,
+   "too": false,
+   "share": null,
+   "weight": 1.0,
+   "time_limit_h": null,
+   "time_limit_start": null,
+   "note": "Ryan Ridden, 2026-12-09: 'end of night calibration sequences should be worked in, primarilly darks 10 per exposure time'. Not scheduled among the science requests: when the observing night ends the dispatcher's advice is 'calibrate' with darks (dispatch darks_per_exptime at each exposure time used that night); the telescope reports them in the night's observation file with block_id 'calibration:darks'. Time booked to MJO-C00, kept out of the share balance. B&C sky flats at dusk and dawn to come (logged for later)."
   }
  },
  "dispatch": {
@@ -295,7 +310,9 @@
   "result_grace_s": 600,
   "result_note": "Ryan Ridden, 2026-12-08: 'we want to allow a hook for the telescope to write in the result of an exposure'. The telescope writes one JSON per exposure into the runner's results folder (otehiwai_po.results: block_id, exposure, status good/bad/aborted, reason, file, metrics). Good exposures count toward the visit and the programme's time (exact exposure times); a block ends when every exposure is reported, at an 'aborted' result, or result_grace_s after its planned end (incomplete). Without results the planned end is taken (advisory mode).",
   "max_extinction_mag": 0.75,
-  "max_extinction_note": "Ryan Ridden, 2026-12-08: 'the cloud monitor is flagging thin high cloud as no observe zone. we should allow for observations in regions with only low cloud extinction'. A line of sight is usable while the all-sky camera's cloud extinction on it (-2.5 log10(1 - opacity)) is at most max_extinction_mag; exposures are set by the exposure time calculator for the source dimmed by the cloud (magnitude, or the programme's depth_mag, plus the extinction) at each band's target S/N (Ryan Ridden, 2026-12-08: 'can the etc for the schedule inject cloud extinction to compensate exposure times?'), up to the telescope's longest exposure or a moving target's trailing limit, where the S/N falls short and the block's cloud_plan shows the predicted S/N; exposures without a detector model or S/N target scale by 10^(0.8 x extinction). 0.75 mag (opacity 0.5) is a starting value for Ryan to set; it replaces clear_opacity 0.3 (0.39 mag). The running block is aborted when its line of sight goes over the limit."
+  "max_extinction_note": "Ryan Ridden, 2026-12-08: 'the cloud monitor is flagging thin high cloud as no observe zone. we should allow for observations in regions with only low cloud extinction'. A line of sight is usable while the all-sky camera's cloud extinction on it (-2.5 log10(1 - opacity)) is at most max_extinction_mag; exposures are set by the exposure time calculator for the source dimmed by the cloud (magnitude, or the programme's depth_mag, plus the extinction) at each band's target S/N (Ryan Ridden, 2026-12-08: 'can the etc for the schedule inject cloud extinction to compensate exposure times?'), up to the telescope's longest exposure or a moving target's trailing limit, where the S/N falls short and the block's cloud_plan shows the predicted S/N; exposures without a detector model or S/N target scale by 10^(0.8 x extinction). 0.75 mag (opacity 0.5) is a starting value for Ryan to set; it replaces clear_opacity 0.3 (0.39 mag). The running block is aborted when its line of sight goes over the limit.",
+  "darks_per_exptime": 10,
+  "darks_note": "End-of-night darks (Ryan Ridden, 2026-12-09): this many darks at each exposure time used that night (exposures taken, those still planned and those the telescope reported), taken once the observing night ends whatever the weather (dome closed). Done when the telescope has reported them all good under block_id 'calibration:darks', or, without reports, when their time has passed."
  },
  "rain_standdown_s": 1800,
  "rain_standdown_source": "Minimum stand-down 30 min (Ryan Ridden, 2026-12-03), counted from when the site rain rate (the higher of nodes 1 and 2) returns to zero; the node rate stays positive 15 min after the last gauge tip, so 45 min after the last rain. False opens (rain within 2 min of opening, MOA's close time, rain at either node; 1 yr): 39/yr at 15 min after the last tip, 17 at 45, 8 at 90, 5 at 180, 2 at 300, 1 at 720-1440; mtjohn/upgrade_lead/weather/rain_standdown",

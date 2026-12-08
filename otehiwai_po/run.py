@@ -122,6 +122,7 @@ class Runner():
 		self.last = None
 		self.prev_order = None   # request ids of the previous step's block and queue, in order
 		self.jumped = {}         # alert or target-of-opportunity request id -> when it jumped the queue
+		self.calib = None        # tonight's darks: {'spent_s': {set id: s calibrating on it}, 'active', 'last_mjd'}
 
 	def update_last(self,now_s):
 		"""
@@ -170,6 +171,7 @@ class Runner():
 		d.progress = s.get('progress',{})
 		self.cur_results, self.exp_log = s.get('cur_results',[]), s.get('exp_log',[])
 		self.cur_samples = s.get('cur_samples',[])
+		self.calib = s.get('calib')
 		self.seen_results = set(s.get('seen_results',[]))
 		d.update_remaining()
 		d.pointing, d.filter = tuple(s['pointing']), s['filter']
@@ -185,7 +187,7 @@ class Runner():
 		d = self.dsp
 		write_json(self.state_path,{'date': self.date,'done': d.done,'progress': d.progress,'last': d.last,'used': d.used,'log': d.log,
 									'pointing': list(d.pointing),'filter': d.filter,'current': self.current,
-									'last_exceeded': self.last,'cur_results': self.cur_results,'cur_samples': self.cur_samples,'exp_log': self.exp_log,
+									'last_exceeded': self.last,'cur_results': self.cur_results,'cur_samples': self.cur_samples,'calib': self.calib,'exp_log': self.exp_log,
 									'seen_results': sorted(self.seen_results)})
 
 	def sample(self,mjd,cond):
@@ -223,6 +225,40 @@ class Runner():
 		e.update(exposures=c.get('exposures'),results=list(self.cur_results),samples=list(self.cur_samples),reason=reason,
 				 start_utc=iso(e['start_mjd']),end_utc=iso(e['end_mjd']))
 		self.cur_samples = []
+
+	def dark_times(self,queue=None):
+		"""The exposure times (s) of tonight's completed observations, which need darks: blocks booked done, or stopped
+		with every planned exposure good, and the good exposures the telescope reported for them."""
+		d, out, done = self.dsp, set(), set()
+		for e in d.log:
+			ex = e.get('exposures') or []
+			if e.get('status') == 'done' or (ex and e.get('n_good',0) >= len(ex)):
+				done.add(e['id'])
+				out |= {float(x[1]) for x in ex[:e.get('n_exp',0)]}
+		for r in self.exp_log:
+			if r.get('block_id') in done and r.get('status') == 'good' and r.get('exptime_s'):
+				out.add(float(r['exptime_s']))
+		return sorted(out)
+
+	def calibration(self):
+		"""
+		The darks tonight's completed observations need: one set of darks_per_exptime per exposure time (dark_times),
+		reported by the telescope under block_id 'calibration:darks-<t>s'. A set is done when that many are reported
+		good, or, with none reported, when the time spent calibrating on it covers it. Returns
+		{'status': 'none'|'pending'|'running'|'done', 'sets': [{'id', 'exptime', 'count', 'done', 'duration_s', 'status'}]}.
+		"""
+		n = int(self.cfg['dispatch'].get('darks_per_exptime',10))
+		spent = (self.calib or {}).get('spent_s',{})
+		sets = []
+		for t in self.dark_times():
+			bid = f'calibration:darks-{t:g}s'
+			got = sum(1 for r in self.exp_log if r.get('block_id') == bid and r.get('status') == 'good')
+			dur = n * (t + self.tel.readout_s)
+			done = got >= n or (got == 0 and spent.get(bid,0) >= dur)
+			sets.append({'id': bid,'name': f'Darks {t:g} s','exptime': t,'count': n,'done': got,'duration_s': dur,'status': 'done' if done else 'pending'})
+		todo = [x for x in sets if x['status'] != 'done']
+		status = 'none' if not sets else 'done' if not todo else 'running' if self.calib and self.calib.get('active') else 'pending'
+		return {'status': status,'sets': sets}
 
 	def ingest(self,mjd):
 		"""New exposure results: tonight's log, the observing record, and the running block's results."""
@@ -389,6 +425,26 @@ class Runner():
 			self.cur_results, self.cur_samples = [], []
 			self.sample(mjd,cond)
 		queue = d.project(mjd,self.current)
+		# the science queue cleared (no block running, none planned): a queue of darks for the completed observations,
+		# whatever the weather (dome closed); science that turns up later goes first, and the darks resume after it
+		self.calib = self.calib or {'spent_s': {}}
+		calib = self.calibration()
+		todo = [x for x in calib['sets'] if x['status'] != 'done']
+		if self.current is None and not queue and todo and dec['action'] in ('idle','close'):
+			act = todo[0]
+			last = self.calib.get('last_mjd')
+			if self.calib.get('active') == act['id'] and last is not None and (mjd - last) * DAY < 3 * self.cfg['dispatch'].get('step_s',30):
+				self.calib['spent_s'][act['id']] = self.calib['spent_s'].get(act['id'],0) + (mjd - last) * DAY
+			self.calib.update(active=act['id'],last_mjd=mjd)
+			calib = self.calibration()
+			todo = [x for x in calib['sets'] if x['status'] != 'done']
+			if todo:
+				dec = {'action': 'calibrate','reason': f"darks for tonight's completed observations: {todo[0]['name']}"}
+				calib['active'] = todo[0]['id']
+		else:
+			self.calib.update(active=None,last_mjd=None)
+		if dec['action'] == 'idle' and calib['status'] == 'done' and not queue and self.current is None:
+			dec = {'action': 'idle','reason': 'science queue cleared; darks done'}
 		ids = {r['id']: i for i, r in enumerate(d.requests)}
 		block = None
 		if self.current is not None:
@@ -407,7 +463,7 @@ class Runner():
 							  jumped_utc=self.jumped.get(q['id']))
 						 for q in queue if q['id'] in ids],
 			   'tonight': d.log,'used_s': d.used,'exposure_results': self.exp_log[-200:],'results_file': self.results_path(),'night': self.date,'pool_built_utc': iso(self.pool_mjd),
-			   'targets': self.target_index(mjd),
+			   'targets': self.target_index(mjd),'calibration': calib,
 			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
 							  if self.tel.name in v.get('telescopes',[])}}
 		os.makedirs(os.path.join(self.out,self.tel.name),exist_ok=True)

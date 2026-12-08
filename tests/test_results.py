@@ -84,3 +84,31 @@ def test_finished_block_keeps_its_conditions_and_position(tmp_path):
 	assert e['status'] == 'done' and e['ra_deg'] == 60.0 and e['dec_deg'] == -60.0 and e['reason'] is None
 	assert len(e['samples']) >= 2 and e['samples'][0]['wind_kmh'] == 5 and e['samples'][0]['alt_deg'] > 0
 	assert e['start_utc'] < e['end_utc']
+
+
+def test_darks_queue_once_the_science_queue_clears(tmp_path):
+	from datetime import datetime, timezone
+	from astropy.time import Time
+	from otehiwai_po.run import Runner
+	req = make_request('look','A',[{'filter': 'R','exptime': 60,'count': 2}],5,ra=60.0,dec=-60.0)
+	json.dump({'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [req],'errors': {}},open(tmp_path / 'pool_moa.json','w'))
+	view = tmp_path / 'view'
+	view.mkdir()
+	r = Runner('moa',str(tmp_path / 'pool_moa.json'),str(view),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'),work=str(tmp_path))
+
+	def at(mjd,wind=5):
+		t = Time(mjd,format='mjd').unix
+		json.dump({'updated_utc': datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'wind_speed_kmh': wind,'wind_gust_kmh': wind + 3,
+				   'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(view / 'weather_state.json','w'))
+		return r.step(t)
+	first = at(M0 + 0.1)
+	assert first['action'] == 'start' and first['calibration']['status'] == 'none'   # nothing completed yet: no darks
+	cleared = at(M0 + 0.15,wind=80)   # the one block completed, the queue empty: darks, even in a gale (dome closed)
+	assert cleared['tonight'][-1]['status'] == 'done' and not cleared['queue']
+	c = cleared['calibration']
+	assert cleared['action'] == 'calibrate' and c['active'] == 'calibration:darks-60s'
+	assert [(x['exptime'],x['count'],x['done'],x['status']) for x in c['sets']] == [(60.0,10,0,'pending')]
+	for k in range(10):
+		write_result(str(tmp_path / 'obs'),'moa','calibration:darks-60s',k + 1,'good',filter='dark',exptime_s=60,date='2026-11-30')
+	after = at(M0 + 0.15 + 60 / 86400)
+	assert after['calibration']['status'] == 'done' and after['action'] == 'close'   # darks done; the gale's wind stand-down holds it closed
