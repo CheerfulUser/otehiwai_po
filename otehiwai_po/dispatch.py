@@ -322,6 +322,8 @@ class Dispatcher():
 		"""
 		if not cond.open:
 			return {'action': 'close','reasons': cond.reasons}
+		if not len(self.grid.mjd) or mjd < self.grid.mjd[0] or mjd >= self.mjd1:
+			return {'action': 'idle','reason': 'outside the night (Sun above the telescope limit)'}
 		if current is not None:
 			j = current['i']
 			op = cond.opacity(self.alt[j:j + 1,self.grid.index(mjd)],self.az[j:j + 1,self.grid.index(mjd)])[0]

@@ -101,6 +101,7 @@ def exposures(telescope,bands,magnitude,snr_target,count=None,block_s=None,rate=
 	"""
 	out = []
 	for b in bands:
+		b = telescope.band_map.get(b,b)   # a band the telescope does not have, in its nearest band (telescopes.json band_map)
 		p = plan(telescope,b,magnitude,snr_target,rate=rate,depth_mag=depth_mag,**conditions)
 		n = count if count is not None else max(1,int(block_s // (p['exptime'] + telescope.readout_s)))
 		out.append({'filter': b,'exptime': p['exptime'],'count': int(n),'snr': p['snr'],'snr_target': p['snr_target'],'basis': p['basis'],'limit': p['limit']})

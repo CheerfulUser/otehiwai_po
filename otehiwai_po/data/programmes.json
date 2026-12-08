@@ -6,7 +6,8 @@
   "neo": {
    "name": "Hazardous asteroid follow-up (MPC NEOCP)",
    "telescopes": [
-    "moa"
+    "moa",
+    "bc"
    ],
    "too": true,
    "priority": 0,
@@ -30,12 +31,14 @@
    "snr_note": "Target S/N per exposure for the NEOCP astrometry: requirements doc 'astrometry to r = 21 (S/N 3)'; exposures from the detector model (exptime.plan) within the 300 s cap and the trailing limit; S/N target accepted by Ryan Ridden, 2026-12-08",
    "weight": 1.0,
    "time_limit_h": null,
-   "time_limit_start": null
+   "time_limit_start": null,
+   "programme_id": "MJO-T01"
   },
   "look": {
    "name": "Active small bodies (LOOK)",
    "telescopes": [
-    "moa"
+    "moa",
+    "bc"
    ],
    "too": false,
    "max_mag": 22.0,
@@ -86,12 +89,14 @@
    "share": null,
    "weight": 1.0,
    "time_limit_h": null,
-   "time_limit_start": null
+   "time_limit_start": null,
+   "programme_id": "MJO-T02"
   },
   "fink": {
    "name": "Cosmic Cataclysms (Fink / LSST alerts)",
    "telescopes": [
-    "moa"
+    "moa",
+    "bc"
    ],
    "too": false,
    "priority": 1,
@@ -114,19 +119,22 @@
    "snr_note": "Target S/N per exposure on the alert's latest PSF magnitude (exptime.plan); alerts without a flux use depth_mag, the faint end of the extragalactic_lt20mag_candidate tag; count as before; S/N target accepted by Ryan Ridden, 2026-12-08",
    "weight": 1.0,
    "time_limit_h": null,
-   "time_limit_start": null
+   "time_limit_start": null,
+   "programme_id": "MJO-T03"
   },
   "inbox": {
    "name": "Manual and external requests (inbox folder)",
    "telescopes": [
-    "moa"
+    "moa",
+    "bc"
    ],
    "too": true,
    "priority": 0,
    "share": null,
    "weight": 1.0,
    "time_limit_h": null,
-   "time_limit_start": null
+   "time_limit_start": null,
+   "programme_id": "MJO-T00"
   },
   "lsst_shadow": {
    "name": "LSST shadow survey (deep-drilling fields)",
@@ -182,7 +190,8 @@
    "target_cadence_days": 1.0,
    "target_cadence_note": "Ryan Ridden, 2026-12-08: the LSST shadow 'might require a nightly or similar cadence for some of the fields'; nightly for every DDF until set per field (request target_cadence_days overrides).",
    "time_limit_h": null,
-   "time_limit_start": null
+   "time_limit_start": null,
+   "programme_id": "MJO-T04"
   }
  },
  "dispatch": {
@@ -226,5 +235,6 @@
   "revisit_priority": 8,
   "source": "Repeats in other filters as in mjo_feeds scheduler_plans.py (Ryan: 'repeat observations in different filters are always good to fill holes'); cadence and priorities to set",
   "other_filters_note": "MOA observes in R only (Ryan Ridden, 2026-12-08), so there are no other-filter repeats on MOA; the list applies to telescopes with more than one filter (B&C g, r, i)"
- }
+ },
+ "programme_id_note": "Programme IDs for the dynamic-scheduler test run (Ryan Ridden, 2026-12-08: 'assign each of the main programs a program id to use in this testing'): MJO-T01 NEOCP follow-up, MJO-T02 LOOK, MJO-T03 Fink alerts, MJO-T04 LSST shadow, MJO-T00 manual and external requests. Test run: NEOCP, LOOK, Fink and manual requests on MOA and the B&C; the LSST shadow (one pointing per deep-drilling field) on MOA only."
 }

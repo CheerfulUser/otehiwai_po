@@ -16,6 +16,9 @@ from .observatory import Telescope, load_config
 from .conditions import live_conditions, utc_seconds, last_exceeded_from_history, over_wind
 from .dispatch import Dispatcher, DAY
 from .history import History
+from .request import positions
+from .observatory import separation
+import numpy as np
 
 
 def standdowns(cfg):
@@ -24,6 +27,14 @@ def standdowns(cfg):
 
 def iso(mjd):
 	return Time(mjd,format='mjd').isot[:19] + 'Z'
+
+
+def sexagesimal(ra,dec):
+	"""RA as hh:mm:ss.s and Dec as +dd:mm:ss."""
+	from astropy.coordinates import Angle
+	import astropy.units as un
+	return (Angle(ra,un.deg).to_string(un.hour,sep=':',precision=1,pad=True),
+			Angle(dec,un.deg).to_string(sep=':',precision=0,alwayssign=True,pad=True))
 
 
 def write_json(path,obj):
@@ -122,6 +133,47 @@ class Runner():
 		end = c['start_mjd'] + (c['overhead_s'] + c['duration_s']) / DAY
 		return ('done',len(c['exposures'])) if mjd >= end else 'running'
 
+	def describe(self,i,mjd):
+		"""
+		Everything an observer needs to set up request i starting at mjd: programme and its ID, position (J2000) at mjd
+		and the rates of a moving target, magnitude, exposures with their predicted S/N, altitude, airmass, Moon
+		distance and the window's end.
+		"""
+		d = self.dsp
+		r = d.requests[i]
+		pc = self.cfg['programmes'].get(r['programme'],{})
+		ra, dec = (float(x[0]) for x in positions(r,[mjd]))
+		rah, decd = sexagesimal(ra,dec)
+		out = {'id': r['id'],'name': r['name'],'programme': r['programme'],'programme_id': pc.get('programme_id'),
+			   'programme_name': pc.get('name'),'priority': int(r['priority']),'too': bool(r.get('too')),
+			   'ra_deg': ra,'dec_deg': dec,'ra_hms': rah,'dec_dms': decd,'equinox': 'J2000','moving': 'track' in r,
+			   'magnitude': r.get('magnitude'),'exposures': r['exposures'],'n_exp': int(d.n_exp[i]),
+			   'exp_done': int(d.p[i]),'duration_s': float(d.dur[i]),'visits_left': int(d.remaining(r)),
+			   'cadence_s': r.get('cadence_s')}
+		if 'track' in r:   # rates on the sky ("/min, RA including cos Dec) over the next 10 min
+			ra1, dec1 = (float(x[0]) for x in positions(r,[mjd + 10 / 1440]))
+			out['rate_ra_arcsec_min'] = ((ra1 - ra + 180) % 360 - 180) * np.cos(np.radians(dec)) * 3600 / 10
+			out['rate_dec_arcsec_min'] = (dec1 - dec) * 3600 / 10
+		j = min(max(d.grid.index(mjd),0),len(d.grid.mjd) - 1)
+		alt, az = float(d.alt[i,j]), float(d.az[i,j])
+		out.update(alt_deg=alt,az_deg=az,airmass=float(d.airmass[i,j]) if alt > 0 else None,
+				   moon_sep_deg=float(separation(alt,az,d.grid.moon_alt[j],d.grid.moon_az[j])))
+		if r.get('windows'):
+			out['window_end_utc'] = iso(max(b for _, b in r['windows']))
+			out['last_night'] = bool(d.later_nights()[i] == 0)
+		return out
+
+	def sky(self,mjd):
+		"""Sun and Moon now and the telescope's limits, for the observer's sky view."""
+		d, t = self.dsp, self.tel
+		j = min(max(d.grid.index(mjd),0),len(d.grid.mjd) - 1)
+		g = d.grid
+		return {'sun_alt_deg': float(g.sun_alt[j]),'moon_alt_deg': float(g.moon_alt[j]),'moon_az_deg': float(g.moon_az[j]),
+				'moon_illum': float(g.moon_illum[j]),'night_start_utc': iso(g.mjd[0]),'night_end_utc': iso(d.mjd1),
+				'limits': {'min_alt_deg': t.min_alt_deg,'science_min_alt_deg': t.science_min_alt_deg,'max_airmass': t.max_airmass,
+						   'min_moon_deg': t.min_moon_deg,'moon_slit': t.moon_slit,'sun_max_alt_deg': t.sun_max_alt_deg,
+						   'closure': t.closure,'clear_opacity': d.clear}}
+
 	def step(self,now_s=None):
 		now_s = now_s or time.time()
 		mjd = Time(now_s,format='unix').mjd
@@ -143,10 +195,21 @@ class Runner():
 		if dec['action'] in ('start','interrupt'):
 			self.current = {k: v for k, v in dec.items() if k not in ('action','reason')}
 		queue = d.project(mjd,self.current)
-		out = {'utc': iso(mjd),'telescope': self.tel.name,'action': dec['action'],
-			   'reason': dec.get('reason') or dec.get('reasons'),'block': self.current and dict(self.current,start_utc=iso(self.current['start_mjd'])),
-			   'conditions': cond.summary(),'queue': [dict(q,start_utc=iso(q['start_mjd']),end_utc=iso(q['end_mjd'])) for q in queue],
-			   'tonight': d.log,'used_s': d.used,'pool_built_utc': iso(self.pool_mjd)}
+		ids = {r['id']: i for i, r in enumerate(d.requests)}
+		block = None
+		if self.current is not None:
+			c = self.current
+			block = dict(c,start_utc=iso(c['start_mjd']),end_utc=iso(c['start_mjd'] + (c['overhead_s'] + c['duration_s']) / DAY),
+						 setup=self.describe(c['i'],max(mjd,c['start_mjd'])),covers_names=[d.requests[ids[x]]['name'] for x in c.get('covers',[]) if x in ids],
+						 pointing_hms=sexagesimal(*c['pointing']) if c.get('pointing') and c['pointing'][0] is not None else None)
+		out = {'utc': iso(mjd),'telescope': self.tel.name,'telescope_name': self.tel.config.get('name'),'action': dec['action'],
+			   'reason': dec.get('reason') or dec.get('reasons'),'block': block,
+			   'conditions': cond.summary(),'sky': self.sky(mjd),
+			   'queue': [dict(q,start_utc=iso(q['start_mjd']),end_utc=iso(q['end_mjd']),setup=self.describe(ids[q['id']],q['start_mjd']))
+						 for q in queue if q['id'] in ids],
+			   'tonight': d.log,'used_s': d.used,'pool_built_utc': iso(self.pool_mjd),
+			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
+							  if self.tel.name in v.get('telescopes',[])}}
 		write_json(os.path.join(self.out,f'dispatch_{self.tel.name}.json'),out)
 		with open(os.path.join(self.out,f'dispatch_{self.tel.name}.jsonl'),'a') as f:
 			f.write(json.dumps({k: out[k] for k in ('utc','action','reason')} | {'block': self.current and self.current['id']}) + '\n')

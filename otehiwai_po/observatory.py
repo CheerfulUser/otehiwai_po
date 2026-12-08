@@ -37,6 +37,7 @@ class Telescope():
 				  'settle_s','pixel_scale_arcsec','fov_deg2','max_trail_arcsec','closure','moon_slit','max_exptime_s','min_exptime_s','science_min_alt_deg','field_margin_deg',
 				  'detector'):
 			setattr(self,k,t.get(k))
+		self.band_map = t.get('band_map') or {}
 		self._filter_change = t.get('filter_change_s',{})
 
 	def filter_time(self,f0,f1):
