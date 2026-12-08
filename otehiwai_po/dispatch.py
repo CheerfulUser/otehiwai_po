@@ -9,7 +9,8 @@ priority number among the feasible requests (as the original PriorityScheduler),
 p_clear the forecast fraction of the block the target stays clear (1 without a forecast), efficiency the open-shutter
 fraction of the block with the slew and filter change, urgency the block length over the time the target can still
 be observed tonight, and share the programme's time share over its use tonight (1 when shares are not set).
-Priority 0 requests (targets of opportunity) interrupt a running block of any other priority.
+Priority 0 requests (targets of opportunity) interrupt a running block of any other priority. Requests on the last
+night of their observing window are chosen next when they are in clear sky, ahead of the merit ranking.
 """
 import json
 import os
@@ -206,20 +207,27 @@ class Dispatcher():
 				'share': share,'weight': weight,'cadence_weight': cadw,'priority_weight': pw,'window_weight': ww}
 		return feasible, merit, info
 
-	def window_weights(self):
+	def later_nights(self):
 		"""
-		Last-chance weight for requests with observing windows: window_max / (1 + the number of later nights the
-		window still reaches), at least 1. A request that can only be observed tonight gets window_max; one with
-		no window, or with many nights left, gets 1.
+		Per request, the number of later nights its observing windows still reach (0: tonight is its last night);
+		NaN for requests without windows.
 		"""
-		wmax = self.cfg.get('dispatch',{}).get('window_max',3.0)
-		out = np.ones(len(self.requests))
+		out = np.full(len(self.requests),np.nan)
 		for j, r in enumerate(self.requests):
 			if r.get('windows'):
 				end = max(b for _, b in r['windows'])
-				later = max(0.0,np.ceil(end - self.mjd1 - 1e-6))   # later nights reached, counted in days after tonight
-				out[j] = max(1.0,wmax / (1.0 + later))
+				out[j] = max(0.0,np.ceil(end - self.mjd1 - 1e-6))   # counted in days after tonight
 		return out
+
+	def window_weights(self):
+		"""
+		Last-chance weight for requests with observing windows: window_max / (1 + the number of later nights the
+		window still reaches), at least 1. A request that can only be observed tonight gets window_max (and is chosen
+		ahead of the merit ranking, see best()); one with no window, or with many nights left, gets 1.
+		"""
+		wmax = self.cfg.get('dispatch',{}).get('window_max',3.0)
+		later = self.later_nights()
+		return np.where(np.isfinite(later),np.maximum(1.0,wmax / (1.0 + np.nan_to_num(later))),1.0)
 
 	def priority_weights(self):
 		"""
@@ -273,8 +281,15 @@ class Dispatcher():
 			return None, info
 		# targets of opportunity (interrupt_priority) come first; all other priorities compete through their
 		# priority weight in the merit (priority_weights)
-		too = self.prio <= self.cfg.get('dispatch',{}).get('interrupt_priority',0)
-		pick = f & too if (f & too).any() else f & ~too
+		# then requests on the last night of their observing window that are in clear sky now (feasible includes
+		# clear_now), ahead of every other request whatever its merit (last_night_first)
+		d = self.cfg.get('dispatch',{})
+		too = self.prio <= d.get('interrupt_priority',0)
+		last = (self.later_nights() == 0) & bool(d.get('last_night_first',True))
+		for tier in (f & too,f & last & ~too,f & ~too):
+			if tier.any():
+				pick = tier
+				break
 		return int(np.argmax(np.where(pick,m,-np.inf))), info
 
 	def decide(self,mjd,cond,current=None):

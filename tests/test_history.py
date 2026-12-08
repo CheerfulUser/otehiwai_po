@@ -93,3 +93,26 @@ def test_window_tonight_only_outranks_a_long_window_and_named_nights_limit_visib
 	e = req('Iso',63.0,-60.0,'look',priority=5,windows=[['2020-01-01T00:00:00','2020-01-02T00:00:00']])
 	d2 = Dispatcher(TEL,[c,e],M0,M1)
 	assert d2.decide(M0 + 0.2,Conditions())['action'] == 'idle'
+
+
+def test_last_night_target_first_when_clear_else_merit():
+	# an LSST field on the last night of its window (priority 9) against a Fink alert (priority 1): the last-night
+	# field is chosen while its sky is clear; with cloud on it the Fink alert is chosen
+	s = req('S',60.0,-60.0,'lsst_shadow',priority=9,windows=[[M0,M1]])
+	f = req('F',61.0,-60.0,'fink',priority=1)
+	d = Dispatcher(TEL,[s,f],M0,M1)
+	assert list(d.later_nights()[:1]) == [0.0] and np.isnan(d.later_nights()[1])
+	assert d.decide(M0 + 0.2,Conditions())['name'] == 'S'
+
+	class Cloud(Conditions):
+		def opacity(self,alt,az):
+			o = np.zeros(len(alt))
+			o[[r['name'] for r in d.requests].index('S')] = 0.9
+			return o
+	assert d.decide(M0 + 0.2,Cloud())['name'] == 'F'
+	# a window reaching tomorrow is weighted, not put first
+	s2 = req('S2',60.0,-60.0,'lsst_shadow',priority=9,windows=[[M0,M1 + 1.0]])
+	assert Dispatcher(TEL,[s2,f],M0,M1).decide(M0 + 0.2,Conditions())['name'] == 'F'
+	# a target of opportunity still comes before the last-night target
+	n = req('N',62.0,-60.0,'neo',priority=0,too=True)
+	assert Dispatcher(TEL,[s,f,n],M0,M1).decide(M0 + 0.2,Conditions())['name'] == 'N'
