@@ -265,7 +265,9 @@
    "fink",
    "inbox"
   ],
-  "alert_programmes_note": "Ryan Ridden, 2026-12-08: 'if a alert target or neo has jumped the que add it as a blinking red star'. Requests of these programmes (and any too request) that come in ahead of targets already planned, or move ahead of their place in the previous plan, are flagged jumped_utc in the runner's output until they leave the plan."
+  "alert_programmes_note": "Ryan Ridden, 2026-12-08: 'if a alert target or neo has jumped the que add it as a blinking red star'. Requests of these programmes (and any too request) that come in ahead of targets already planned, or move ahead of their place in the previous plan, are flagged jumped_utc in the runner's output until they leave the plan.",
+  "result_grace_s": 600,
+  "result_note": "Ryan Ridden, 2026-12-08: 'we want to allow a hook for the telescope to write in the result of an exposure'. The telescope writes one JSON per exposure into the runner's results folder (otehiwai_po.results: block_id, exposure, status good/bad/aborted, reason, file, metrics). Good exposures count toward the visit and the programme's time (exact exposure times); a block ends when every exposure is reported, at an 'aborted' result, or result_grace_s after its planned end (incomplete). Without results the planned end is taken (advisory mode)."
  },
  "rain_standdown_s": 1800,
  "rain_standdown_source": "Minimum stand-down 30 min (Ryan Ridden, 2026-12-03), counted from when the site rain rate (the higher of nodes 1 and 2) returns to zero; the node rate stays positive 15 min after the last gauge tip, so 45 min after the last rain. False opens (rain within 2 min of opening, MOA's close time, rain at either node; 1 yr): 39/yr at 15 min after the last tip, 17 at 45, 8 at 90, 5 at 180, 2 at 300, 1 at 720-1440; mtjohn/upgrade_lead/weather/rain_standdown",

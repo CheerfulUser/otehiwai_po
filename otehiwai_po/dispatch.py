@@ -347,7 +347,7 @@ class Dispatcher():
 				'exposures': self.exps[b][self.p[b]:],'alt': float(info['alt'][b]),'az': float(info['az'][b]),
 				'p_clear': float(info['p_clear'][b]),'urgency': float(info['urgency'][b])}
 
-	def record(self,blk,end_mjd,n_done,status,n_good=None):
+	def record(self,blk,end_mjd,n_done,status,n_good=None,good_s=None):
 		"""
 		Book a block: its good exposures (n_good, default all n_done) add to the request's progress; when every
 		exposure of the request is in, the visit counts. The good exposures' open-shutter time is the programme's
@@ -356,7 +356,8 @@ class Dispatcher():
 		r = self.requests[blk['i']]
 		exps = blk['exposures'][:n_done]
 		got = n_done if n_good is None else n_good
-		good_s = sum(e[1] for e in exps) * (got / n_done if n_done else 0)
+		if good_s is None:   # without the telescope's report: the block's exposure times pro rata
+			good_s = sum(e[1] for e in exps) * (got / n_done if n_done else 0)
 		self.used[r['programme']] = self.used.get(r['programme'],0) + good_s
 		if not self._projecting:
 			self.history.add({'kind': 'block','mjd': float(end_mjd),'start_mjd': float(blk['start_mjd']),'telescope': self.tel.name,

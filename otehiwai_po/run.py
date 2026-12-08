@@ -16,6 +16,7 @@ from .observatory import Telescope, load_config
 from .conditions import live_conditions, utc_seconds, last_exceeded_from_history, over_wind
 from .dispatch import Dispatcher, DAY
 from .history import History
+from .results import read_new
 from .request import positions
 from .observatory import separation
 import numpy as np
@@ -43,13 +44,17 @@ def write_json(path,obj):
 
 
 class Runner():
-	def __init__(self,telescope,pool_path,viewer,out,history=None):
+	def __init__(self,telescope,pool_path,viewer,out,history=None,results=None):
 		self.tel = Telescope(telescope)
 		self.cfg = load_config('programmes.json')
 		self.pool_path, self.viewer, self.out = pool_path, viewer, out
 		os.makedirs(out,exist_ok=True)
 		self.state_path = os.path.join(out,f'state_{self.tel.name}.json')
 		self.history_path = history or os.path.join(out,'history.jsonl')   # observing record, shared by the telescopes
+		# exposure results the telescope writes (otehiwai_po.results); default beside the pool
+		self.results_dir = results or os.path.join(os.path.dirname(os.path.abspath(pool_path)),'results',self.tel.name)
+		self.cur_results = []    # results reported for the running block
+		self.exp_log = []        # tonight's reported exposures
 		self.dsp = None
 		self.pool_mjd = None
 		self.date = None
@@ -103,6 +108,7 @@ class Runner():
 		d = self.dsp
 		d.done, d.last, d.used, d.log = s['done'],s['last'],s['used'],s['log']
 		d.progress = s.get('progress',{})
+		self.cur_results, self.exp_log = s.get('cur_results',[]), s.get('exp_log',[])
 		d.update_remaining()
 		d.pointing, d.filter = tuple(s['pointing']), s['filter']
 		self.current = s.get('current')
@@ -117,23 +123,53 @@ class Runner():
 		d = self.dsp
 		write_json(self.state_path,{'date': self.date,'done': d.done,'progress': d.progress,'last': d.last,'used': d.used,'log': d.log,
 									'pointing': list(d.pointing),'filter': d.filter,'current': self.current,
-									'last_exceeded': self.last})
+									'last_exceeded': self.last,'cur_results': self.cur_results,'exp_log': self.exp_log})
+
+	def ingest(self,mjd):
+		"""New exposure results: tonight's log, the observing record, and the running block's results."""
+		for r in read_new(self.results_dir):
+			if r.get('telescope') != self.tel.name:
+				print(f"exposure result {r['source_file']} is for {r.get('telescope')}, not {self.tel.name}: ignored",flush=True)
+				continue
+			self.exp_log = (self.exp_log + [r])[-500:]
+			self.dsp.history.add({'kind': 'exposure','mjd': float(mjd),'telescope': self.tel.name,**{k: r.get(k) for k in
+								  ('block_id','exposure','status','reason','filter','exptime_s','start_utc','end_utc','file','metrics')}})
+			if self.current is not None and r['block_id'] == self.current['id']:
+				self.cur_results = [x for x in self.cur_results if x['exposure'] != r['exposure']] + [r]
+
+	def reported(self):
+		"""The running block's reported exposures: (number reported, number good, good open-shutter s, aborted)."""
+		c, rs = self.current, self.cur_results
+		times = {i + 1: e[1] for i, e in enumerate(c['exposures'])}
+		good = [r for r in rs if r['status'] == 'good']
+		good_s = sum(float(r.get('exptime_s') or times.get(r['exposure'],0)) for r in good)
+		return len(rs), len(good), good_s, any(r['status'] == 'aborted' for r in rs)
 
 	def executor(self,mjd):
 		"""
-		The running block's progress: the executor's report, or the planned end in advisory mode. Returns
-		'running', or ('done'|'aborted', n_exp).
+		The running block's progress: from the telescope's exposure results when it reports them (done when every
+		exposure is reported, aborted when one says so, incomplete result_grace_s after the planned end), else the
+		executor file, else the planned end (advisory mode). Returns 'running', or (status, n_exp, n_good, good_s).
 		"""
 		c = self.current
+		end = c['start_mjd'] + (c['overhead_s'] + c['duration_s']) / DAY
+		if self.cur_results:
+			n, ng, gs, ab = self.reported()
+			if ab:
+				return 'aborted', n, ng, gs
+			if n >= len(c['exposures']):
+				return 'done', n, ng, gs
+			if mjd > end + self.cfg['dispatch'].get('result_grace_s',600) / DAY:
+				return 'incomplete', n, ng, gs
+			return 'running'
 		p = os.path.join(self.out,f'executor_{self.tel.name}.json')
 		if os.path.exists(p):
 			e = json.load(open(p))
 			if e.get('id') == c['id'] and e.get('status') in ('done','aborted'):
-				return e['status'], int(e.get('n_exp',0))
+				return e['status'], int(e.get('n_exp',0)), None, None
 			if e.get('id') == c['id']:
 				return 'running'
-		end = c['start_mjd'] + (c['overhead_s'] + c['duration_s']) / DAY
-		return ('done',len(c['exposures'])) if mjd >= end else 'running'
+		return ('done',len(c['exposures']),None,None) if mjd >= end else 'running'
 
 	def describe(self,i,mjd):
 		"""
@@ -184,24 +220,29 @@ class Runner():
 		self.update_last(now_s)
 		cond = live_conditions(self.viewer,self.tel.closure,now_s,**{k: self.cfg['dispatch'][k] for k in ('weather_max_age_s','sky_max_age_s')},
 							   clear=d.clear,last=self.last,standdown=standdowns(self.cfg))
+		self.ingest(mjd)
 		if self.current is not None:
 			st = self.executor(mjd)
 			if st != 'running':
-				d.record(self.current,mjd,st[1],st[0])
-				self.current = None
+				d.record(self.current,mjd,st[1],st[0],n_good=st[2],good_s=st[3])
+				self.current, self.cur_results = None, []
 		dec = d.decide(mjd,cond,self.current)
 		if dec['action'] in ('close','abort','interrupt') and self.current is not None:
-			done_exp = self.exposures_done(mjd)
-			d.record(self.current,mjd,done_exp,'aborted')
-			self.current = None
+			if self.cur_results:   # what the telescope reported, else the exposures the planned times allow
+				n, ng, gs, _ = self.reported()
+				d.record(self.current,mjd,n,'aborted',n_good=ng,good_s=gs)
+			else:
+				d.record(self.current,mjd,self.exposures_done(mjd),'aborted')
+			self.current, self.cur_results = None, []
 		if dec['action'] in ('start','interrupt'):
 			self.current = {k: v for k, v in dec.items() if k not in ('action','reason')}
+			self.cur_results = []
 		queue = d.project(mjd,self.current)
 		ids = {r['id']: i for i, r in enumerate(d.requests)}
 		block = None
 		if self.current is not None:
 			c = self.current
-			block = dict(c,start_utc=iso(c['start_mjd']),end_utc=iso(c['start_mjd'] + (c['overhead_s'] + c['duration_s']) / DAY),
+			block = dict(c,results=self.cur_results,start_utc=iso(c['start_mjd']),end_utc=iso(c['start_mjd'] + (c['overhead_s'] + c['duration_s']) / DAY),
 						 setup=self.describe(c['i'],max(mjd,c['start_mjd'])),covers_names=[d.requests[ids[x]]['name'] for x in c.get('covers',[]) if x in ids],
 						 pointing_hms=sexagesimal(*c['pointing']) if c.get('pointing') and c['pointing'][0] is not None else None)
 		order = ([self.current['id']] if self.current is not None else []) + [q['id'] for q in queue if q['id'] in ids]
@@ -214,7 +255,7 @@ class Runner():
 			   'queue': [dict(q,start_utc=iso(q['start_mjd']),end_utc=iso(q['end_mjd']),setup=self.describe(ids[q['id']],q['start_mjd']),
 							  jumped_utc=self.jumped.get(q['id']))
 						 for q in queue if q['id'] in ids],
-			   'tonight': d.log,'used_s': d.used,'pool_built_utc': iso(self.pool_mjd),
+			   'tonight': d.log,'used_s': d.used,'exposure_results': self.exp_log[-200:],'results_dir': self.results_dir,'pool_built_utc': iso(self.pool_mjd),
 			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
 							  if self.tel.name in v.get('telescopes',[])}}
 		write_json(os.path.join(self.out,f'dispatch_{self.tel.name}.json'),out)
@@ -265,9 +306,10 @@ def main():
 	ap.add_argument('--viewer',required=True)
 	ap.add_argument('--out',required=True)
 	ap.add_argument('--history',help='observing record (JSON lines); default <out>/history.jsonl')
+	ap.add_argument('--results',help='folder the telescope writes exposure results into (otehiwai_po.results); default <pool folder>/results/<telescope>')
 	ap.add_argument('--every',type=float,default=0,help='seconds between decisions; 0 runs once')
 	a = ap.parse_args()
-	r = Runner(a.telescope,a.pool,a.viewer,a.out,a.history)
+	r = Runner(a.telescope,a.pool,a.viewer,a.out,a.history,a.results)
 	while True:
 		t = time.time()
 		o = r.step()
