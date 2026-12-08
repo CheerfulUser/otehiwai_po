@@ -9,7 +9,7 @@ import os
 import numpy as np
 from astropy.time import Time
 from ..request import make_request
-from ..exptime import exposures, bands_for
+from ..exptime import exposures, bands_for, snr_for
 from .cache import get_json
 
 COLUMNS = 'r:diaObjectId,r:ra,r:dec,r:psfFlux,r:band,r:midpointMjdTai'
@@ -68,7 +68,7 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,alerts=None):
 		a = o['latest']
 		f = a.get('r:psfFlux')
 		mag = float(31.4 - 2.5 * np.log10(f)) if f and f > 0 else None  # AB from nJy
-		exps = exposures(telescope,bands_for(cfg,telescope),mag,cfg['snr'],count=cfg['count'],depth_mag=cfg['depth_mag'])
+		exps = exposures(telescope,bands_for(cfg,telescope),mag,snr_for(cfg,telescope),count=cfg['count'],depth_mag=cfg['depth_mag'])
 		created = max(o['first'] + cfg['latency_s'] / 86400.0,night_mjd0 - 1)
 		out.append(make_request('fink',f'LSST {k}',exps,cfg['priority'],ra=a['r:ra'],dec=a['r:dec'],magnitude=mag,
 								too=cfg['too'],created=created,source='Fink',meta={'tag': a.get('tag')}))

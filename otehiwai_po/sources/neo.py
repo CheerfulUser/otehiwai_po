@@ -16,7 +16,7 @@ from astropy.time import Time
 from astropy.coordinates import Angle
 import astropy.units as u
 from ..request import make_request
-from ..exptime import exposures, bands_for
+from ..exptime import exposures, bands_for, snr_for
 from .cache import cached, get_json
 
 SCOUT_URL = 'https://ssd-api.jpl.nasa.gov/scout.api'
@@ -107,7 +107,7 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None,rows=Non
 		track = None
 		if cfg.get('ephemeris') == 'scout':
 			track = cached(cache_dir,f"scout_eph_{o['name']}",cfg['poll_s'],lambda: fetch_ephemeris(o['name'],telescope.mpc_code,t0,night_mjd1) or {}) or None
-		exps = exposures(telescope,bands_for(cfg,telescope),o['V'],cfg['snr'],block_s=cfg['block_s'],rate=o.get('rate'))
+		exps = exposures(telescope,bands_for(cfg,telescope),o['V'],snr_for(cfg,telescope),block_s=cfg['block_s'],rate=o.get('rate'))
 		pos = dict(track=track) if track else dict(ra=o['ra'],dec=o['dec'])
 		created = o['updated_mjd'] if o['updated_mjd'] is not None else None
 		out.append(make_request('neo',o['name'],exps,cfg['priority'],

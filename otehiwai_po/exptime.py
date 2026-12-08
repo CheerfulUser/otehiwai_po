@@ -94,6 +94,11 @@ rounded up),
 	return {'exptime': t,'snr': pred,'snr_target': float(snr_target),'basis': basis,'limit': limit}
 
 
+def snr_for(cfg,telescope):
+	"""A programme's target S/N on a telescope: its telescope_snr entry for the telescope, else snr."""
+	return (cfg.get('telescope_snr') or {}).get(telescope.name,cfg['snr'])
+
+
 def bands_for(cfg,telescope):
 	"""A programme's bands on a telescope: its telescope_filters entry for the telescope, else filters, else filter."""
 	return (cfg.get('telescope_filters') or {}).get(telescope.name) or cfg.get('filters') or [cfg['filter']]

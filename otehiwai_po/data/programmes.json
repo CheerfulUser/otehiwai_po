@@ -43,7 +43,11 @@
      "i"
     ]
    },
-   "telescope_filters_note": "Ryan Ridden, 2026-12-08: 'all test programs will request moa r on moa'; 'allow gri on B&C'"
+   "telescope_filters_note": "Ryan Ridden, 2026-12-08: 'all test programs will request moa r on moa'; 'allow gri on B&C'",
+   "telescope_snr": {
+    "bc": 5
+   },
+   "telescope_snr_note": "Ryan Ridden, 2026-12-08: 'up the b&C limit to 5snr for neos'; MOA keeps snr 3"
   },
   "look": {
    "name": "Active small bodies (LOOK)",
