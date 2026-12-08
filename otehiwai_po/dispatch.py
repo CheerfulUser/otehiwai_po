@@ -473,6 +473,10 @@ class Dispatcher():
 			return {'action': 'continue'}
 		b, info = self.best(mjd,cond)
 		if b is None:
+			if not self._projecting and cond.sky is not None:   # would a clear sky have given a target? then cloud keeps it idle
+				from .conditions import Conditions
+				if self.best(mjd,Conditions(True,[],None,cond.weather,cond.utc_s))[0] is not None:
+					return {'action': 'idle','reason': 'cloud over every observable target'}
 			return {'action': 'idle'}
 		return dict(self.block(b,mjd,info),action='start')
 

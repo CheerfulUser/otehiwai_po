@@ -211,3 +211,32 @@ def test_closures_from_the_decision_log(tmp_path):
 	c = closures(str(p))
 	assert [(x['start_utc'][11:16],x['end_utc'][11:16],x['reasons'],x['ongoing']) for x in c] == \
 		[('10:01','10:03',['rain','wind'],False),('10:04','10:04',['wind'],True)]
+
+
+def test_cloud_idle_counts_as_weather():
+	import json
+	from otehiwai_po.run import closures
+	import tempfile, os
+	rows = [('10:00','close',['wind_speed_kmh 50 > 36']),('10:01','idle','cloud over every observable target'),('10:02','abort','cloud on target (0.9 mag extinction)'),
+			('10:03','idle',None),('10:04','idle','cloud over every observable target')]
+	with tempfile.TemporaryDirectory() as d:
+		p = os.path.join(d,'log.jsonl')
+		open(p,'w').write('\n'.join(json.dumps({'utc': f'2026-12-08T{t}:00Z','action': a,'reason': r}) for t, a, r in rows) + '\n')
+		c = closures(p)
+	assert [(x['start_utc'][11:16],x['end_utc'][11:16],x['reasons'],x['ongoing']) for x in c] == \
+		[('10:00','10:03',['wind','cloud'],False),('10:04','10:04',['cloud'],True)]
+
+
+def test_idle_under_cloud_gives_the_reason():
+	r = make_request('look','A',[{'filter': 'R','exptime': 60,'count': 1}],5,ra=60.0,dec=-60.0)
+	d = Dispatcher(TEL,[r],M0,M1)
+
+	class C(Conditions):
+		def opacity(self,alt,az):
+			return np.full(np.shape(alt),0.9)
+
+		def clear_minutes(self,alt,az):
+			return np.full(np.shape(alt),np.nan)
+	cloudy = C(True,[],sky=object())
+	assert d.decide(M0 + 0.2,cloudy) == {'action': 'idle','reason': 'cloud over every observable target'}
+	assert d.decide(M0 + 0.2,Conditions()).get('action') == 'start'

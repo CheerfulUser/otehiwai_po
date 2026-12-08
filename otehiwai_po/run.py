@@ -47,19 +47,25 @@ def sexagesimal(ra,dec):
 
 
 def closure_reason(r):
-	"""A scheduler closure reason as its kind: rain, wind, humidity or no weather data (stand-downs count as their reason)."""
+	"""A scheduler closure reason as its kind: rain, wind, humidity, no weather data or cloud (stand-downs count as their reason)."""
 	r = str(r)
 	return ('rain' if r.startswith('rain') else 'wind' if r.startswith('wind') else 'humidity' if r.startswith('humidity')
-			else 'no weather data' if r.startswith('weather state') else r)
+			else 'no weather data' if r.startswith('weather state') else 'cloud' if r.startswith('cloud') else r)
+
+
+def weather_stop(d):
+	"""Whether a decision is a stop for the weather: a closure, or idle or an abort because of cloud."""
+	r = d.get('reason')
+	return d.get('action') == 'close' or (d.get('action') in ('idle','abort') and isinstance(r,str) and r.startswith('cloud'))
 
 
 def closures(path):
 	"""
-	Tonight's weather closures from the decision log: [{'start_utc', 'end_utc', 'reasons', 'ongoing'}], one per run of
-	'close' decisions, ending at the first decision that is not a close (ongoing: the latest decision is a close).
-	Reasons in closure priority (rain, wind, humidity, no weather data).
+	Tonight's stops for the weather from the decision log: [{'start_utc', 'end_utc', 'reasons', 'ongoing'}], one per
+	run of closures and of idles or aborts because of cloud (weather_stop), ending at the first other decision
+	(ongoing: the latest decision is one). Reasons in closure priority (rain, wind, humidity, no weather data, cloud).
 	"""
-	order = ('rain','wind','humidity','no weather data')
+	order = ('rain','wind','humidity','no weather data','cloud')
 	spans, cur = [], None
 	try:
 		lines = open(path).read().splitlines()
@@ -70,7 +76,7 @@ def closures(path):
 			d = json.loads(line)
 		except ValueError:
 			continue
-		if d.get('action') == 'close':
+		if weather_stop(d):
 			if cur is None:
 				cur = {'start_utc': d['utc'],'reasons': []}
 			cur['end_utc'] = d['utc']
