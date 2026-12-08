@@ -199,3 +199,15 @@ def test_standdown_counts_as_its_reason_in_priority_order():
 	ok, r = weather_open(dict(calm,humidity_pct=50,wind_speed_kmh=60),lim,since={'rain': 600,'wind': 0},standdown={'rain': 1800,'wind': 300})
 	assert r[0].startswith('rain stand-down') and r[1].startswith('wind_speed_kmh 60')
 	assert weather_open(dict(calm,humidity_pct=50),lim,since={'rain': 2000,'wind': 400},standdown={'rain': 1800,'wind': 300}) == (True,[])
+
+
+def test_closures_from_the_decision_log(tmp_path):
+	import json
+	from otehiwai_po.run import closures
+	p = tmp_path / 'log.jsonl'
+	rows = [('10:00','idle',None),('10:01','close',['wind_speed_kmh 50 > 36']),('10:02','close',['rain 1.00 mm/h','wind_gust_kmh 60 > 46']),
+			('10:03','start',None),('10:04','close',['wind stand-down (2 of 10 min since the wind fell under the limit)'])]
+	p.write_text('\n'.join(json.dumps({'utc': f'2026-12-08T{t}:00Z','action': a,'reason': r}) for t, a, r in rows) + '\n')
+	c = closures(str(p))
+	assert [(x['start_utc'][11:16],x['end_utc'][11:16],x['reasons'],x['ongoing']) for x in c] == \
+		[('10:01','10:03',['rain','wind'],False),('10:04','10:04',['wind'],True)]

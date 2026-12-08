@@ -46,6 +46,49 @@ def sexagesimal(ra,dec):
 			Angle(dec,un.deg).to_string(sep=':',precision=0,alwayssign=True,pad=True))
 
 
+def closure_reason(r):
+	"""A scheduler closure reason as its kind: rain, wind, humidity or no weather data (stand-downs count as their reason)."""
+	r = str(r)
+	return ('rain' if r.startswith('rain') else 'wind' if r.startswith('wind') else 'humidity' if r.startswith('humidity')
+			else 'no weather data' if r.startswith('weather state') else r)
+
+
+def closures(path):
+	"""
+	Tonight's weather closures from the decision log: [{'start_utc', 'end_utc', 'reasons', 'ongoing'}], one per run of
+	'close' decisions, ending at the first decision that is not a close (ongoing: the latest decision is a close).
+	Reasons in closure priority (rain, wind, humidity, no weather data).
+	"""
+	order = ('rain','wind','humidity','no weather data')
+	spans, cur = [], None
+	try:
+		lines = open(path).read().splitlines()
+	except OSError:
+		return []
+	for line in lines:
+		try:
+			d = json.loads(line)
+		except ValueError:
+			continue
+		if d.get('action') == 'close':
+			if cur is None:
+				cur = {'start_utc': d['utc'],'reasons': []}
+			cur['end_utc'] = d['utc']
+			for r in (d.get('reason') if isinstance(d.get('reason'),list) else [d.get('reason')]):
+				k = closure_reason(r)
+				if r and k not in cur['reasons']:
+					cur['reasons'].append(k)
+		elif cur is not None:
+			cur['end_utc'] = d['utc']
+			spans.append(dict(cur,ongoing=False))
+			cur = None
+	if cur is not None:
+		spans.append(dict(cur,ongoing=True))
+	for c in spans:
+		c['reasons'].sort(key=lambda k: order.index(k) if k in order else len(order))
+	return spans
+
+
 def write_json(path,obj):
 	json.dump(obj,open(path + '.tmp','w'),indent=1)
 	os.replace(path + '.tmp',path)
@@ -318,9 +361,11 @@ class Runner():
 			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
 							  if self.tel.name in v.get('telescopes',[])}}
 		os.makedirs(os.path.join(self.out,self.tel.name),exist_ok=True)
-		write_json(os.path.join(self.out,self.tel.name,f'{self.date}_{self.tel.name}_schedule.json'),out)
-		with open(os.path.join(self.work,f'{self.date}_{self.tel.name}_decisions.jsonl'),'a') as f:
+		log = os.path.join(self.work,f'{self.date}_{self.tel.name}_decisions.jsonl')
+		with open(log,'a') as f:
 			f.write(json.dumps({k: out[k] for k in ('utc','action','reason')} | {'block': self.current and self.current['id']}) + '\n')
+		out['closures'] = closures(log)   # tonight's weather closures, for the page's night timeline
+		write_json(os.path.join(self.out,self.tel.name,f'{self.date}_{self.tel.name}_schedule.json'),out)
 		self.save()
 		return out
 
