@@ -95,8 +95,12 @@ rounded up),
 
 
 def snr_for(cfg,telescope):
-	"""A programme's target S/N on a telescope: its telescope_snr entry for the telescope, else snr."""
-	return (cfg.get('telescope_snr') or {}).get(telescope.name,cfg['snr'])
+	"""
+	A programme's target S/N on a telescope: its telescope_snr entry for the telescope (a number, or per band
+	{band: S/N} with the programme's snr for bands not listed), else snr.
+	"""
+	v = (cfg.get('telescope_snr') or {}).get(telescope.name,cfg['snr'])
+	return {**{'default': cfg['snr']},**v} if isinstance(v,dict) else v
 
 
 def bands_for(cfg,telescope):
@@ -114,7 +118,8 @@ def exposures(telescope,bands,magnitude,snr_target,count=None,block_s=None,rate=
 	share = block_s / max(len(bands),1) if block_s is not None else None
 	for b in bands:
 		b = telescope.band_map.get(b,b)   # a band the telescope does not have, in its nearest band (telescopes.json band_map)
-		p = plan(telescope,b,magnitude,snr_target,rate=rate,depth_mag=depth_mag,**conditions)
+		target = snr_target.get(b,snr_target.get('default')) if isinstance(snr_target,dict) else snr_target
+		p = plan(telescope,b,magnitude,target,rate=rate,depth_mag=depth_mag,**conditions)
 		n = count if count is not None else max(1,int(share // (p['exptime'] + telescope.readout_s)))
 		out.append({'filter': b,'exptime': p['exptime'],'count': int(n),'snr': p['snr'],'snr_target': p['snr_target'],'basis': p['basis'],'limit': p['limit']})
 	return out
