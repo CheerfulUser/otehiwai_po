@@ -155,3 +155,23 @@ def test_time_limit_stops_a_programme_when_its_allocation_runs_out():
 	assert dec['programme'] == 'fink'
 	d.record(dec,M0 + 0.21,len(dec['exposures']),'done')
 	assert d.decide(M0 + 0.22,Conditions())['name'] == 'L'
+
+
+def test_thin_cloud_allowed_with_longer_exposures_thick_cloud_not():
+	r = make_request('look','A',[{'filter': 'R','exptime': 60,'count': 3}],5,ra=60.0,dec=-60.0)
+	d = Dispatcher(TEL,[r],M0,M1)
+	assert d.max_ext == d.cfg['dispatch']['max_extinction_mag']
+
+	def sky(opacity):
+		class C(Conditions):
+			def opacity(self,alt,az):
+				return np.full(len(alt),opacity)
+		return C()
+	thin = d.decide(M0 + 0.2,sky(0.4))   # 0.55 mag: under the limit
+	assert thin['action'] == 'start' and abs(thin['cloud_ext_mag'] - 0.555) < 0.01
+	f = 10 ** (0.8 * thin['cloud_ext_mag'])
+	assert [t for _, t in thin['exposures']] == [float(np.ceil(60 * f))] * 3
+	assert d.decide(M0 + 0.2,sky(0.6))['action'] == 'idle'   # 0.99 mag: over the limit
+	cur = dict(thin)
+	assert d.decide(M0 + 0.21,sky(0.6),current=cur)['action'] == 'abort'
+	assert d.decide(M0 + 0.21,sky(0.4),current=cur)['action'] == 'continue'

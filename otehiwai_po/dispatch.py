@@ -33,7 +33,10 @@ class Dispatcher():
 		self.cfg = programmes or load_config('programmes.json')
 		d = self.cfg.get('dispatch',{})
 		self.step_s = step_s or d.get('step_s',60)
-		self.clear = self.cfg.get('clear_opacity',0.3)
+		# cloud: a line of sight is usable up to max_extinction_mag of cloud extinction (opacity = 1 - transmission);
+		# exposures are lengthened to keep their S/N (extinction_scale)
+		self.max_ext = d.get('max_extinction_mag')
+		self.clear = 1 - 10 ** (-0.4 * self.max_ext) if self.max_ext is not None else self.cfg.get('clear_opacity',0.3)
 		self.grid = NightGrid(self.tel,mjd0,mjd1,self.step_s)
 		self.mjd1 = mjd1
 		self.done = {}
@@ -123,6 +126,10 @@ class Dispatcher():
 		self.cs = np.concatenate([np.zeros((n,1),dtype=int),np.cumsum(ok,axis=1)],axis=1)
 		self.cum = [exposure_times(r,self.tel) for r in reqs]
 		self.exps = [exposure_list(r) for r in reqs]
+		# longest single exposure each request may take: the telescope's limit and, for a moving target, its trailing limit
+		cap = self.tel.max_exptime_s if self.tel.max_exptime_s is not None else np.inf
+		self.exp_cap = np.array([min(cap,float(self.tel.max_exptime(r['rate']))) if r.get('rate') and self.tel.max_trail_arcsec else cap
+								 for r in reqs],dtype=float)
 		self.n_exp = np.array([len(e) for e in self.exps])
 		self.prio = np.array([r['priority'] for r in reqs])
 		self.first_exp = np.array([e[0][1] for e in self.exps])
@@ -184,6 +191,20 @@ class Dispatcher():
 	def remaining(self,r):
 		return r['visits'] - self.done.get(r['id'],0)
 
+	def extinction_scale(self,op):
+		"""
+		Cloud extinction (mag) on each request's line of sight from its opacity (NaN, unknown: 0) and the factor its
+		exposure times are lengthened by to keep their S/N: 10^(0.8 x extinction), the sky-limited case (flux down by the
+		cloud's transmission, sky unchanged; conservative for bright, source-limited targets).
+		"""
+		ext = np.where(np.isfinite(op),-2.5 * np.log10(np.clip(1 - np.nan_to_num(op),1e-4,1)),0.0)
+		return ext, 10 ** (0.8 * ext)
+
+	def scaled_times(self,i,scale):
+		"""Request i's remaining exposures with times lengthened by scale, each up to the request's longest exposure."""
+		cap = self.exp_cap[i]
+		return [(f,float(np.ceil(t * scale)) if t * scale <= cap else float(max(t,cap))) for f, t in self.exps[i][self.p[i]:]]
+
 	def candidates(self,mjd,cond,exclude=()):
 		"""
 		Feasibility and merit of every request at mjd under the conditions. Returns (feasible, merit, info).
@@ -194,30 +215,38 @@ class Dispatcher():
 		g = self.grid
 		i = g.index(mjd)
 		nt = len(g.mjd)
-		end = np.minimum(i + self.k,nt)
-		fits = (i + self.k <= nt) & (self.cs[np.arange(n),end] - self.cs[:,i] == self.k)
+		alt, az = self.alt[:,i], self.az[:,i]
+		op = cond.opacity(alt,az)
+		ext, scale = self.extinction_scale(op)
+		clear_now = ext <= self.max_ext if self.max_ext is not None else ~(op >= self.clear)   # unknown does not hold a block back
+		# exposures lengthened under thin cloud: the open-shutter time and the block's duration grow by the same seconds
+		if np.any(scale > 1):
+			open_c = np.array([sum(t for _, t in self.scaled_times(j,scale[j])) if scale[j] > 1 else self.open_s[j] for j in range(n)])
+		else:
+			open_c = self.open_s
+		dur = self.dur + (open_c - self.open_s)
+		k = np.ceil(dur / self.step_s).astype(int)
+		end = np.minimum(i + k,nt)
+		fits = (i + k <= nt) & (self.cs[np.arange(n),end] - self.cs[:,i] == k)
 		active = np.array([self.remaining(r) > 0 and r['id'] not in exclude for r in self.requests])
 		active &= self.created <= (mjd if self.known_mjd is None else min(mjd,self.known_mjd))
 		cad = np.array([r.get('cadence_s') or 0 for r in self.requests],dtype=float)
 		lastv = np.array([self.last.get(r['id'],-np.inf) for r in self.requests])
 		active &= (mjd - lastv) * DAY >= cad
-		alt, az = self.alt[:,i], self.az[:,i]
-		op = cond.opacity(alt,az)
-		clear_now = ~(op >= self.clear)          # NaN (unknown) does not hold a block back
 		cm = cond.clear_minutes(alt,az)
-		p_clear = np.where(np.isfinite(cm),np.clip(cm * 60.0 / np.maximum(self.dur,1),0,1),1.0)
+		p_clear = np.where(np.isfinite(cm),np.clip(cm * 60.0 / np.maximum(dur,1),0,1),1.0)
 		gate = self.cfg.get('dispatch',{}).get('forecast_gate','exposure+readout')
-		need = {'exposure+readout': self.next_exp + self.tel.readout_s,'exposure': self.next_exp,'none': np.zeros_like(self.next_exp)}[gate]
+		need = {'exposure+readout': self.next_exp * scale + self.tel.readout_s,'exposure': self.next_exp * scale,'none': np.zeros_like(self.next_exp)}[gate]
 		next_ok = ~(cm * 60.0 < need)   # forecast clear long enough (or no forecast)
 		feasible = fits & active & clear_now & next_ok & cond.open
 		slew = self.tel.slew_time(self.pointing[0],self.pointing[1],alt,az)
 		fchange = np.array([self.tel.filter_time(self.filter,e[j][0]) for e, j in zip(self.exps,self.p)])
 		over = slew + fchange
-		feasible &= mjd + (over + self.dur) / DAY <= self.mjd1   # the whole block, with its set-up, ends by the end of the night
-		feasible &= self.open_s <= self.time_left()   # a programme with a time limit starts only blocks its allocation covers
-		eff = self.open_s / (self.dur + over)
+		feasible &= mjd + (over + dur) / DAY <= self.mjd1   # the whole block, with its set-up, ends by the end of the night
+		feasible &= open_c <= self.time_left()   # a programme with a time limit starts only blocks its allocation covers
+		eff = self.open_s / (dur + over)   # useful time: the clear-sky equivalent of the exposures
 		left = (self.cs[:,-1] - self.cs[:,i]) * self.step_s
-		urg = np.clip(self.dur / np.maximum(left,self.step_s),0,1)
+		urg = np.clip(dur / np.maximum(left,self.step_s),0,1)
 		share, weight, cadw = self.programme_weights(mjd)
 		pw = self.priority_weights()
 		ww = self.window_weights()
@@ -225,7 +254,7 @@ class Dispatcher():
 		n_extra = (self.nb & eligible[None,:]).sum(axis=1) if len(self.nb) else np.zeros(n)
 		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share * weight * cadw * pw * ww * (1 + n_extra)
 		self._eligible = eligible
-		info = {'opacity': op,'clear_min': cm,'p_clear': p_clear,'overhead_s': over,'urgency': urg,'alt': alt,'az': az,
+		info = {'opacity': op,'extinction_mag': ext,'exp_scale': scale,'duration_s': dur,'clear_min': cm,'p_clear': p_clear,'overhead_s': over,'urgency': urg,'alt': alt,'az': az,
 				'share': share,'weight': weight,'cadence_weight': cadw,'priority_weight': pw,'window_weight': ww}
 		return feasible, merit, info
 
@@ -326,9 +355,10 @@ class Dispatcher():
 			return {'action': 'idle','reason': 'outside the night (Sun above the telescope limit)'}
 		if current is not None:
 			j = current['i']
-			op = cond.opacity(self.alt[j:j + 1,self.grid.index(mjd)],self.az[j:j + 1,self.grid.index(mjd)])[0]
-			if op >= self.clear:
-				return {'action': 'abort','reason': f'cloud on target (opacity {op:.2f})'}
+			op = cond.opacity(self.alt[j:j + 1,self.grid.index(mjd)],self.az[j:j + 1,self.grid.index(mjd)])
+			ext = float(self.extinction_scale(op)[0][0])
+			if (ext > self.max_ext) if self.max_ext is not None else (op[0] >= self.clear):
+				return {'action': 'abort','reason': f'cloud on target ({ext:.2f} mag extinction)'}
 			if self.prio[j] != 0:
 				b, info = self.best(mjd,cond,exclude=(self.requests[j]['id'],))
 				if b is not None and self.prio[b] == 0:
@@ -343,8 +373,11 @@ class Dispatcher():
 		r = self.requests[b]
 		cov, pra, pdec = self.covers(b,getattr(self,'_eligible',np.zeros(len(self.requests),dtype=bool))) if self.p[b] == 0 else ([],None,None)
 		return {'covers': [self.requests[j]['id'] for j in cov],'pointing': [pra,pdec],'i': b,'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
-				'start_mjd': mjd,'overhead_s': float(info['overhead_s'][b]),'duration_s': float(self.dur[b]),
-				'exposures': self.exps[b][self.p[b]:],'alt': float(info['alt'][b]),'az': float(info['az'][b]),
+				'start_mjd': mjd,'overhead_s': float(info['overhead_s'][b]),'duration_s': float(info['duration_s'][b]) if 'duration_s' in info else float(self.dur[b]),
+				'exposures': self.scaled_times(b,float(info['exp_scale'][b])) if 'exp_scale' in info else self.exps[b][self.p[b]:],
+				'cloud_ext_mag': float(info['extinction_mag'][b]) if 'extinction_mag' in info else 0.0,
+				'exp_scale': float(info['exp_scale'][b]) if 'exp_scale' in info else 1.0,
+				'alt': float(info['alt'][b]),'az': float(info['az'][b]),
 				'p_clear': float(info['p_clear'][b]),'urgency': float(info['urgency'][b])}
 
 	def record(self,blk,end_mjd,n_done,status,n_good=None,good_s=None):
