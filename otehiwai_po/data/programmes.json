@@ -27,7 +27,8 @@
    "ephemeris": "none",
    "ephemeris_note": "'none': point at the listed position (0.1 min RA, 1 arcmin Dec; the field is 1.5 deg); 'scout': JPL Scout ephemeris from site 474 where available",
    "snr": 3,
-   "snr_note": "Target S/N per exposure for the NEOCP astrometry: requirements doc 'astrometry to r = 21 (S/N 3)'; exposures from the detector model (exptime.plan) within the 300 s cap and the trailing limit; S/N target accepted by Ryan Ridden, 2026-12-08"
+   "snr_note": "Target S/N per exposure for the NEOCP astrometry: requirements doc 'astrometry to r = 21 (S/N 3)'; exposures from the detector model (exptime.plan) within the 300 s cap and the trailing limit; S/N target accepted by Ryan Ridden, 2026-12-08",
+   "weight": 1.0
   },
   "look": {
    "name": "Active small bodies (LOOK)",
@@ -80,7 +81,8 @@
    "filters_note": "MOA filter changes take 180-240 s; more filters: to set",
    "visits_per_night": 1,
    "poll_s": 86400,
-   "share": null
+   "share": null,
+   "weight": 1.0
   },
   "fink": {
    "name": "Cosmic Cataclysms (Fink / LSST alerts)",
@@ -105,7 +107,8 @@
    "share": null,
    "snr": 10,
    "depth_mag": 20.0,
-   "snr_note": "Target S/N per exposure on the alert's latest PSF magnitude (exptime.plan); alerts without a flux use depth_mag, the faint end of the extragalactic_lt20mag_candidate tag; count as before; S/N target accepted by Ryan Ridden, 2026-12-08"
+   "snr_note": "Target S/N per exposure on the alert's latest PSF magnitude (exptime.plan); alerts without a flux use depth_mag, the faint end of the extragalactic_lt20mag_candidate tag; count as before; S/N target accepted by Ryan Ridden, 2026-12-08",
+   "weight": 1.0
   },
   "inbox": {
    "name": "Manual and external requests (inbox folder)",
@@ -114,7 +117,8 @@
    ],
    "too": true,
    "priority": 0,
-   "share": null
+   "share": null,
+   "weight": 1.0
   },
   "lsst_shadow": {
    "name": "LSST shadow survey (deep-drilling fields)",
@@ -165,7 +169,10 @@
    "share": null,
    "snr": 5,
    "depth_mag": 22.0,
-   "snr_note": "No target magnitude: the exposure reaches S/N 5 at depth_mag from the detector model, within the 300 s cap (MOA-R 300 s reaches 5 sigma at 22.2, MJO-TR-2026-04); S/N target accepted by Ryan Ridden, 2026-12-08"
+   "snr_note": "No target magnitude: the exposure reaches S/N 5 at depth_mag from the detector model, within the 300 s cap (MOA-R 300 s reaches 5 sigma at 22.2, MJO-TR-2026-04); S/N target accepted by Ryan Ridden, 2026-12-08",
+   "weight": 1.0,
+   "target_cadence_days": 1.0,
+   "target_cadence_note": "Ryan Ridden, 2026-12-08: the LSST shadow 'might require a nightly or similar cadence for some of the fields'; nightly for every DDF until set per field (request target_cadence_days overrides)."
   }
  },
  "dispatch": {
@@ -178,7 +185,16 @@
   "interrupt_priority": 0,
   "note": "Weather missing or older than weather_max_age_s closes the telescope; cloud older than sky_max_age_s is unknown (blocks are not held back for it).",
   "forecast_gate": "none",
-  "forecast_gate_note": "How the camera's clear-time forecast limits a start: 'exposure+readout', 'exposure', or 'none' (clear now is enough; the forecast only ranks targets through p_clear). 'none' adopted 2026-12-04: on four broken-cloud nights (4, 25, 26, 27 Nov) with 300 s exposures it gave 92 good exposures (7.66 h) against 81 (6.75 h) with the exposure+readout gate, for 23 lost to cloud against 17; the conservative forecast rarely promises 5 clear minutes."
+  "forecast_gate_note": "How the camera's clear-time forecast limits a start: 'exposure+readout', 'exposure', or 'none' (clear now is enough; the forecast only ranks targets through p_clear). 'none' adopted 2026-12-04: on four broken-cloud nights (4, 25, 26, 27 Nov) with 300 s exposures it gave 92 good exposures (7.66 h) against 81 (6.75 h) with the exposure+readout gate, for 23 lost to cloud against 17; the conservative forecast rarely promises 5 clear minutes.",
+  "history_window_days": 30.0,
+  "share_exponent": 1.0,
+  "share_clip": [
+   0.25,
+   4.0
+  ],
+  "cadence_gamma": 1.0,
+  "cadence_max": 3.0,
+  "weights_note": "Within a priority tier, merit is multiplied by three history-aware factors (Dispatcher.programme_weights): the programme's fixed 'weight'; its target 'share' over the share of good open-shutter time delivered in the last history_window_days nights plus tonight (to share_exponent, clipped to share_clip); and for targets with a 'target_cadence_days' (programme or request) the time since the last successful visit over that cadence (to cadence_gamma, between 1 and cadence_max; never observed = cadence_max). Successful visits are kept across nights in the visit history (otehiwai_po.history). Ryan Ridden, 2026-12-08: 'we need to adopt a per program weighting that is aware of past successful observations'. Values are starting points to tune with replays."
  },
  "rain_standdown_s": 1800,
  "rain_standdown_source": "Minimum stand-down 30 min (Ryan Ridden, 2026-12-03), counted from when the site rain rate (the higher of nodes 1 and 2) returns to zero; the node rate stays positive 15 min after the last gauge tip, so 45 min after the last rain. False opens (rain within 2 min of opening, MOA's close time, rain at either node; 1 yr): 39/yr at 15 min after the last tip, 17 at 45, 8 at 90, 5 at 180, 2 at 300, 1 at 720-1440; mtjohn/upgrade_lead/weather/rain_standdown",

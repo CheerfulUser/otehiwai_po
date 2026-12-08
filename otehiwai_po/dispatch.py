@@ -17,14 +17,16 @@ import numpy as np
 from .observatory import Telescope, NightGrid, separation, precess, night_bounds, load_config, in_slit
 from .request import duration, exposure_list, exposure_times, open_time, positions, check
 from .conditions import assumed_clear
+from .history import History, target_key
 
 DAY = 86400.0
 
 
 class Dispatcher():
-	def __init__(self,telescope,requests,mjd0,mjd1,programmes=None,step_s=None):
+	def __init__(self,telescope,requests,mjd0,mjd1,programmes=None,step_s=None,history=None):
 		"""
-		Dispatcher for one telescope and night (mjd0 to mjd1) over a list of requests.
+		Dispatcher for one telescope and night (mjd0 to mjd1) over a list of requests. history (History) holds the
+		successful visits of earlier nights; visits completed tonight are appended to it.
 		"""
 		self.tel = telescope if isinstance(telescope,Telescope) else Telescope(telescope)
 		self.cfg = programmes or load_config('programmes.json')
@@ -42,6 +44,12 @@ class Dispatcher():
 		self.filter = None
 		self.requests = []
 		self.known_mjd = None
+		self.history = history if history is not None else History()
+		win = d.get('history_window_days',30.0)
+		self.hist_last = self.history.last_success(before=mjd0)
+		self.hist_used = self.history.open_s(mjd0 - win,mjd0)
+		self.last_key = {}
+		self._projecting = False
 		self.set_requests(requests)
 
 	def set_requests(self,requests):
@@ -180,19 +188,48 @@ class Dispatcher():
 		eff = self.open_s / (self.dur + over)
 		left = (self.cs[:,-1] - self.cs[:,i]) * self.step_s
 		urg = np.clip(self.dur / np.maximum(left,self.step_s),0,1)
-		share = np.ones(n)
-		progs = self.cfg.get('programmes',{})
-		tot = sum(self.used.values())
-		for j, p in enumerate(self.prog):
-			s = progs.get(p,{}).get('share')
-			if s and tot > 0:
-				share[j] = s / max(self.used.get(p,0) / tot,1e-3)
+		share, weight, cadw = self.programme_weights(mjd)
 		eligible = active & (self.p == 0) & clear_now   # neighbours that still need a whole visit
 		n_extra = (self.nb & eligible[None,:]).sum(axis=1) if len(self.nb) else np.zeros(n)
-		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share * (1 + n_extra)
+		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share * weight * cadw * (1 + n_extra)
 		self._eligible = eligible
-		info = {'opacity': op,'clear_min': cm,'p_clear': p_clear,'overhead_s': over,'urgency': urg,'alt': alt,'az': az}
+		info = {'opacity': op,'clear_min': cm,'p_clear': p_clear,'overhead_s': over,'urgency': urg,'alt': alt,'az': az,
+				'share': share,'weight': weight,'cadence_weight': cadw}
 		return feasible, merit, info
+
+	def programme_weights(self,mjd):
+		"""
+		Per request: (share, weight, cadence weight).
+		share: the programme's target share over its delivered share of good open-shutter time in the last
+		history_window_days nights plus tonight, to the power share_exponent, clipped to share_clip (1 without a
+		target share or before any time is delivered).
+		weight: the programme's fixed weight (1 if not set).
+		cadence weight: for targets with a target_cadence_days (request, else programme), the time since the last
+		successful visit (earlier nights or tonight) over that cadence, to the power cadence_gamma, between 1 and
+		cadence_max (never observed: cadence_max). Overdue targets are raised; nothing is lowered below 1.
+		"""
+		d = self.cfg.get('dispatch',{})
+		progs = self.cfg.get('programmes',{})
+		n = len(self.requests)
+		used = dict(self.hist_used)
+		for p, v in self.used.items():
+			used[p] = used.get(p,0.0) + v
+		tot = sum(used.values())
+		lo, hi = d.get('share_clip',[0.25,4.0])
+		cmax, gam = d.get('cadence_max',3.0), d.get('cadence_gamma',1.0)
+		share, weight, cadw = np.ones(n), np.ones(n), np.ones(n)
+		for j, r in enumerate(self.requests):
+			pc = progs.get(r['programme'],{})
+			s = pc.get('share')
+			if s and tot > 0:
+				share[j] = np.clip((s / max(used.get(r['programme'],0.0) / tot,1e-6))**d.get('share_exponent',1.0),lo,hi)
+			weight[j] = pc.get('weight') or 1.0
+			T = r.get('target_cadence_days',pc.get('target_cadence_days'))
+			if T:
+				k = target_key(r)
+				last = max(self.last_key.get(k,-np.inf),self.hist_last.get(k,-np.inf))
+				cadw[j] = cmax if not np.isfinite(last) else np.clip(((mjd - last) / T)**gam,1.0,cmax)
+		return share, weight, cadw
 
 	def best(self,mjd,cond,exclude=()):
 		"""
@@ -250,6 +287,7 @@ class Dispatcher():
 			self.done[r['id']] = self.done.get(r['id'],0) + 1
 			self.last[r['id']] = end_mjd
 			self.progress[r['id']] = 0
+			self.visit_done(r,end_mjd,sum(e[1] for e in exps) * (got / n_done if n_done else 0),got)
 		if blk.get('covers'):   # requests in the same field get the same exposures
 			ids = [q['id'] for q in self.requests]
 			for cid in blk['covers']:
@@ -261,6 +299,7 @@ class Dispatcher():
 					self.done[cid] = self.done.get(cid,0) + 1
 					self.last[cid] = end_mjd
 					self.progress[cid] = 0
+					self.visit_done(self.requests[j],end_mjd,0.0,got)   # open time is charged to the observed request
 		self.update_remaining()
 		self.pointing = (blk['alt'],blk['az'])
 		if exps:
@@ -269,13 +308,22 @@ class Dispatcher():
 						 'start_mjd': blk['start_mjd'],'end_mjd': end_mjd,'n_exp': n_done,'n_good': got,'open_s': sum(e[1] for e in exps),
 						 'status': status,'visits_done': self.done.get(r['id'],0)})
 
+	def visit_done(self,r,end_mjd,open_s,n_good):
+		"""A successful visit: tonight's cadence state, and the history unless this is a projection."""
+		k = target_key(r)
+		self.last_key[k] = end_mjd
+		if not self._projecting:
+			self.history.add({'mjd': float(end_mjd),'programme': r['programme'],'key': k,'id': r['id'],'name': r['name'],
+							  'open_s': float(open_s),'n_good': int(n_good),'telescope': self.tel.name})
+
 	def project(self,mjd,current=None):
 		"""
 		The rest of the night if it stays open and clear: list of {start_mjd, end_mjd, name, programme, priority},
 		from a copy of the progress (the dispatcher's own state is unchanged). Only requests known at mjd are used.
 		"""
-		keep = (dict(self.done),dict(self.last),dict(self.used),self.pointing,self.filter,list(self.log),dict(self.progress))
+		keep = (dict(self.done),dict(self.last),dict(self.used),self.pointing,self.filter,list(self.log),dict(self.progress),dict(self.last_key))
 		self.known_mjd = mjd
+		self._projecting = True
 		out = []
 		t = mjd
 		if current is not None:
@@ -292,7 +340,8 @@ class Dispatcher():
 						'priority': d['priority'],'id': d['id']})
 			self.record(d,e,len(d['exposures']),'done')
 			t = e
-		self.done, self.last, self.used, self.pointing, self.filter, self.log, self.progress = keep
+		self.done, self.last, self.used, self.pointing, self.filter, self.log, self.progress, self.last_key = keep
 		self.update_remaining()
 		self.known_mjd = None
+		self._projecting = False
 		return out

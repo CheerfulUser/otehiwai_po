@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 from replay_inputs import night_requests
 from otehiwai_po.dispatch import Dispatcher, DAY
+from otehiwai_po.history import History
 from otehiwai_po.request import make_request
 from otehiwai_po.exptime import exposures
 from otehiwai_po.replay import ArchiveSky, WeatherRecord, Truth, run_dynamic, run_plan, projection_plan, astroplan_plan
@@ -82,6 +83,7 @@ def main():
 	ap.add_argument('--history',required=True)
 	ap.add_argument('--out',required=True)
 	ap.add_argument('--dynamic_only',action='store_true')
+	ap.add_argument('--visits',help='visit history (JSON lines) carried from night to night for the dynamic scheduler; nights are run in the order given')
 	ap.add_argument('--forecast_gate',help="override dispatch forecast_gate ('exposure+readout', 'exposure', 'none')")
 	ap.add_argument('nights',nargs='+')
 	a = ap.parse_args()
@@ -101,7 +103,7 @@ def main():
 		d0 = Dispatcher(tel,reqs,m0,m1,cfg)
 		reqs = reqs + inject(d0,tel,cfg,m0,m1,int(night.replace('-','')))
 		res = {}
-		d = Dispatcher(tel,reqs,m0,m1,cfg)
+		d = Dispatcher(tel,reqs,m0,m1,cfg,history=History(a.visits) if a.visits else None)
 		t = time.perf_counter()
 		res['dynamic'] = run_dynamic(d,truth,m0,m1)
 		rows.append(summary(night,'dynamic',res['dynamic'],reqs,time.perf_counter() - t))

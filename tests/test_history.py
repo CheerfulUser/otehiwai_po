@@ -1,0 +1,62 @@
+import copy
+import numpy as np
+from otehiwai_po.observatory import Telescope, night_bounds, load_config
+from otehiwai_po.request import make_request
+from otehiwai_po.conditions import Conditions
+from otehiwai_po.dispatch import Dispatcher
+from otehiwai_po.history import History, target_key
+
+TEL = Telescope('moa')
+M0, M1 = night_bounds(TEL,'2026-11-30')
+
+
+def req(name,ra,dec,programme,priority=5,**kw):
+	return make_request(programme,name,[{'filter': 'R','exptime': 60,'count': 3}],priority,ra=ra,dec=dec,**kw)
+
+
+def cfg(**prog):
+	c = copy.deepcopy(load_config('programmes.json'))
+	for p, v in prog.items():
+		c['programmes'].setdefault(p,{}).update(v)
+	return c
+
+
+def test_overdue_cadence_target_wins_within_tier():
+	# two equal targets of the same programme and tier; one was observed last night, the other four nights ago
+	c = cfg(lsst_shadow={'target_cadence_days': 1.0})
+	a, b = req('A',60.0,-60.0,'lsst_shadow'), req('B',61.0,-60.0,'lsst_shadow')
+	h = History(records=[{'mjd': M0 - 1.0,'programme': 'lsst_shadow','key': target_key(a),'open_s': 180},
+						 {'mjd': M0 - 4.0,'programme': 'lsst_shadow','key': target_key(b),'open_s': 180}])
+	d = Dispatcher(TEL,[a,b],M0,M1,c,history=h)
+	share, weight, cadw = d.programme_weights(M0 + 0.2)
+	assert cadw[0] >= 1.0 and cadw[1] == c['dispatch']['cadence_max']
+	assert d.decide(M0 + 0.2,Conditions())['name'] == 'B'
+
+
+def test_never_observed_gets_cadence_max_and_no_target_is_neutral():
+	c = cfg(lsst_shadow={'target_cadence_days': 1.0})
+	d = Dispatcher(TEL,[req('A',60.0,-60.0,'lsst_shadow'),req('C',62.0,-60.0,'look')],M0,M1,c,history=History())
+	_, _, cadw = d.programme_weights(M0 + 0.2)
+	assert cadw[0] == c['dispatch']['cadence_max'] and cadw[1] == 1.0
+
+
+def test_share_from_history_raises_the_underserved_programme():
+	c = cfg(look={'share': 0.5},fink={'share': 0.5})
+	h = History(records=[{'mjd': M0 - 2.0,'programme': 'look','key': 'look:x','open_s': 9000.0},
+						 {'mjd': M0 - 2.0,'programme': 'fink','key': 'fink:y','open_s': 1000.0}])
+	d = Dispatcher(TEL,[req('L',60.0,-60.0,'look'),req('F',61.0,-60.0,'fink')],M0,M1,c,history=h)
+	share, _, _ = d.programme_weights(M0 + 0.2)
+	assert share[1] > 1.0 > share[0]
+	lo, hi = c['dispatch']['share_clip']
+	assert lo <= share.min() and share.max() <= hi
+
+
+def test_completed_visit_is_logged_but_projection_is_not(tmp_path):
+	h = History(str(tmp_path / 'visits.jsonl'))
+	d = Dispatcher(TEL,[req('A',60.0,-60.0,'look'),req('B',70.0,-55.0,'look')],M0,M1,history=h)
+	d.project(M0 + 0.1)
+	assert len(h.records) == 0
+	dec = d.decide(M0 + 0.1,Conditions())
+	d.record(dec,M0 + 0.11,len(dec['exposures']),'done')
+	assert len(h.records) == 1 and h.records[0]['key'] == target_key(d.requests[dec['i']])
+	assert len(History(str(tmp_path / 'visits.jsonl')).records) == 1   # persisted for the next night
