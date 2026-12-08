@@ -25,7 +25,13 @@ def weather_open(state,closure,since=None,standdown=None):
 	is back within range.
 	"""
 	since, standdown = since or {}, standdown or {}
-	reasons = []
+	reasons = []   # in closure priority: rain, then wind, then humidity (cloud, the lowest, is judged per target)
+	if closure.get('rain'):
+		r = state.get('rain_rate_mm_h')
+		if r is None:
+			reasons.append('rain_rate_mm_h missing')
+		elif r > 0:
+			reasons.append(f'rain {r:.2f} mm/h')
 	for key in ('wind_speed_kmh','wind_gust_kmh','humidity_pct'):
 		lim = closure.get(key)
 		if lim is None:
@@ -35,12 +41,6 @@ def weather_open(state,closure,since=None,standdown=None):
 			reasons.append(f'{key} missing')
 		elif v > lim:
 			reasons.append(f'{key} {v:.0f} > {lim}')
-	if closure.get('rain'):
-		r = state.get('rain_rate_mm_h')
-		if r is None:
-			reasons.append('rain_rate_mm_h missing')
-		elif r > 0:
-			reasons.append(f'rain {r:.2f} mm/h')
 	if not reasons:
 		for kind, what in (('rain','the rain rate fell to zero'),('wind','the wind fell under the limit')):
 			s, sd = since.get(kind), standdown.get(kind,0)
