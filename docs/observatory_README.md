@@ -28,6 +28,7 @@ The folder belongs to group physastr and is group-writable. Copies in `schedules
 3. **Dispatch**, every 30 s per telescope (cron: `run_scheduler.sh run <telescope>`; code `otehiwai_po.run`).
    - Inputs: the pool, weather, cloud and this night's observation results.
    - It decides what the telescope should do now, under the operating limits: altitude, Moon, Sun, wind, humidity and rain, with a stand-down of 5 min after wind and 30 min after rain.
+   - **B&C windshield:** while it is up (assumed up until it is automated), the B&C's minimum altitude is 40°. Targets are allocated only to a telescope that can observe them tonight, so targets that stay below 40° go to MOA.
    - **Cloud:** a target is observable while the cloud extinction on its line of sight is at most `max_extinction_mag`, which is 0.75 mag for now. Thin cloud is therefore allowed. The block's exposures are recalculated by the exposure time calculator for the source dimmed by the cloud, so they keep their S/N, up to the telescope's longest exposure. Where that cap is reached, the S/N falls short; the block's `cloud_plan` gives the predicted S/N. A running block is aborted when its line of sight goes over the limit.
    - It plans the rest of the night for a clear sky.
    - Output: the schedule file, `whetu:/home/users/rri38/html/mjo_monitor/schedule/<telescope>/<date>_<telescope>_schedule.json`, which the site monitor shows. Decisions are logged in `scheduler/live/<date>_<telescope>_decisions.jsonl`.
