@@ -148,6 +148,69 @@ What the scheduler does with results:
 - An `aborted` result ends the block at once.
 - Results for a block other than the running one are recorded, but do not change the running block.
 
+## Example: one MOA target, from schedule to result
+
+From MOA's schedule on the night of 2026-12-08: the LSST shadow pointing on the ELAIS-S1 deep-drilling field. Fields are trimmed to those used to set up and report.
+
+**1. The schedule says what to do.** In `schedules/moa/2026-12-08_moa_schedule.json` at 09:49:39 UTC:
+
+```json
+{
+ "action": "continue",
+ "block": {
+  "id": "lsst_shadow:ELAIS-S1 DDF",
+  "name": "ELAIS-S1 DDF",
+  "start_utc": "2026-12-08T09:47:09Z",
+  "end_utc": "2026-12-08T10:01:36Z",
+  "overhead_s": 39.4,
+  "duration_s": 828.0,
+  "exposures": [["R", 196.0], ["R", 196.0], ["R", 196.0]],
+  "setup": {
+   "programme_id": "MJO-T04",
+   "programme_name": "LSST shadow survey (deep-drilling fields)",
+   "ra_hms": "00:37:48.0", "dec_dms": "-44:01:12", "equinox": "J2000",
+   "moving": false,
+   "magnitude": null,
+   "exposures": [{"filter": "R", "exptime": 196, "count": 3, "snr": 5.01, "snr_target": 5.0, "basis": "depth"}],
+   "allocation": {"telescope": "moa", "reason": "only moa can take it"},
+   "alt_deg": 72.0, "az_deg": 261.6, "airmass": 1.05, "moon_sep_deg": 93.1
+  }
+ }
+}
+```
+
+**2. Set up and observe.**
+- Point MOA at RA 00:37:48.0, Dec −44:01:12 (J2000); it is not a moving target.
+- Take three 196 s exposures in MOA R.
+- Its magnitude is `null` and its basis is `depth`: the times reach S/N 5 at the programme's depth (R 22), not on a particular source.
+- The block began at 09:47:09 UTC, when the action was `start`, and should end by 10:01:36 UTC: 39 s of slew, then 828 s of exposures and readouts (3 × (196 + 80) s).
+- While the action stays `continue`, keep going. If it turns to `abort` (cloud on the field), `interrupt` (a target of opportunity) or `close` (weather), stop and report the exposure that was cut short as `aborted`.
+
+**3. Report each exposure.** After each frame, append it to `observations/moa/2026-12-08_moa_obs.json`, writing the file whole and renaming it into place. Here the first and third frames are good, and the second is hit by cloud:
+
+```json
+{
+ "telescope": "moa",
+ "night": "2026-12-08",
+ "exposures": [
+  {"block_id": "lsst_shadow:ELAIS-S1 DDF", "exposure": 1, "status": "good", "filter": "R", "exptime_s": 196,
+   "start_utc": "2026-12-08T09:47:50Z", "end_utc": "2026-12-08T09:51:06Z", "file": "MOA_20261208_0012.fits",
+   "metrics": {"fwhm_arcsec": 2.3, "sky_adu": 1380}},
+  {"block_id": "lsst_shadow:ELAIS-S1 DDF", "exposure": 2, "status": "bad", "reason": "cloud", "filter": "R", "exptime_s": 196,
+   "start_utc": "2026-12-08T09:52:26Z", "end_utc": "2026-12-08T09:55:42Z", "file": "MOA_20261208_0013.fits", "metrics": {}},
+  {"block_id": "lsst_shadow:ELAIS-S1 DDF", "exposure": 3, "status": "good", "filter": "R", "exptime_s": 196,
+   "start_utc": "2026-12-08T09:57:02Z", "end_utc": "2026-12-08T10:00:18Z", "file": "MOA_20261208_0014.fits",
+   "metrics": {"fwhm_arcsec": 2.2, "sky_adu": 1400}}
+ ]
+}
+```
+
+**4. What the scheduler then does.**
+- Within 30 s of the third result, the block ends: all three exposures are reported.
+- 392 s of good time (2 × 196 s) goes to MJO-T04.
+- The visit is not yet complete: it needs three good exposures. So the field comes back later in the night for its one missing exposure, and its `setup.exp_done` shows 2.
+- The results appear on the schedule page under the current target until the block ends, and in the site's `observations/` folder within a minute.
+
 ## Code and settings
 
 | What | Where |
