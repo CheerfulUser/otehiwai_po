@@ -59,3 +59,28 @@ def test_engineering_exposures_booked_to_mjo_e00_not_scheduled(tmp_path):
 				   dict(cfg,programmes={**cfg['programmes'],'look': dict(cfg['programmes']['look'],share=1.0)}))
 	d.used = {'engineering': 5000.0,'look': 100.0}
 	assert d.programme_weights(M0 + 0.1)[0][0] == 1.0
+
+
+def test_finished_block_keeps_its_conditions_and_position(tmp_path):
+	from datetime import datetime, timezone
+	from astropy.time import Time
+	from otehiwai_po.run import Runner
+	req = make_request('look','A',[{'filter': 'R','exptime': 60,'count': 2}],5,ra=60.0,dec=-60.0)
+	json.dump({'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [req],'errors': {}},open(tmp_path / 'pool_moa.json','w'))
+	view = tmp_path / 'view'
+	view.mkdir()
+
+	def at(mjd):   # weather fresh and calm at mjd; the runner stepped at mjd
+		t = Time(mjd,format='mjd').unix
+		json.dump({'updated_utc': datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'wind_speed_kmh': 5,'wind_gust_kmh': 8,
+				   'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(view / 'weather_state.json','w'))
+		return r.step(t)
+	r = Runner('moa',str(tmp_path / 'pool_moa.json'),str(view),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'),work=str(tmp_path))
+	first = at(M0 + 0.1)
+	assert first['action'] == 'start'
+	at(M0 + 0.1 + 60 / 86400)
+	done = at(M0 + 0.1 + 0.05)   # well after the block's end: booked as done
+	e = done['tonight'][-1]
+	assert e['status'] == 'done' and e['ra_deg'] == 60.0 and e['dec_deg'] == -60.0 and e['reason'] is None
+	assert len(e['samples']) >= 2 and e['samples'][0]['wind_kmh'] == 5 and e['samples'][0]['alt_deg'] > 0
+	assert e['start_utc'] < e['end_utc']

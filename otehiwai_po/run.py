@@ -113,6 +113,7 @@ class Runner():
 		self.results_root = results or os.path.join(self.work,'observation')
 		self.seen_results = set()
 		self.cur_results = []    # results reported for the running block
+		self.cur_samples = []    # the conditions on the running block at each step (alt, cloud on target, weather, Moon)
 		self.exp_log = []        # tonight's reported exposures
 		self.dsp = None
 		self.pool_mjd = None
@@ -168,6 +169,7 @@ class Runner():
 		d.done, d.last, d.used, d.log = s['done'],s['last'],s['used'],s['log']
 		d.progress = s.get('progress',{})
 		self.cur_results, self.exp_log = s.get('cur_results',[]), s.get('exp_log',[])
+		self.cur_samples = s.get('cur_samples',[])
 		self.seen_results = set(s.get('seen_results',[]))
 		d.update_remaining()
 		d.pointing, d.filter = tuple(s['pointing']), s['filter']
@@ -183,8 +185,44 @@ class Runner():
 		d = self.dsp
 		write_json(self.state_path,{'date': self.date,'done': d.done,'progress': d.progress,'last': d.last,'used': d.used,'log': d.log,
 									'pointing': list(d.pointing),'filter': d.filter,'current': self.current,
-									'last_exceeded': self.last,'cur_results': self.cur_results,'exp_log': self.exp_log,
+									'last_exceeded': self.last,'cur_results': self.cur_results,'cur_samples': self.cur_samples,'exp_log': self.exp_log,
 									'seen_results': sorted(self.seen_results)})
+
+	def sample(self,mjd,cond):
+		"""The conditions on the running block now, kept for the block's record: the target's altitude, azimuth and airmass,
+		the cloud extinction on it, the weather, the Moon's distance and the Sun's altitude."""
+		c, d = self.current, self.dsp
+		if c is None or c.get('i') is None:
+			return
+		try:
+			k = d.grid.index(mjd)
+			alt, az = float(d.alt[c['i'],k]), float(d.az[c['i'],k])
+		except (IndexError,ValueError):
+			return
+		from .observatory import separation
+		op = cond.opacity(np.array([alt]),np.array([az]))
+		ext = float(d.extinction_scale(op)[0][0]) if np.isfinite(op[0]) else None
+		w = cond.weather or {}
+		g = d.grid
+		self.cur_samples.append({'utc': iso(mjd),'alt_deg': round(alt,1),'az_deg': round(az,1),
+								 'airmass': round(1 / max(np.sin(np.radians(alt)),0.05),2) if alt > 0 else None,
+								 'cloud_ext_mag': None if ext is None else round(ext,2),'wind_kmh': w.get('wind_speed_kmh'),
+								 'gust_kmh': w.get('wind_gust_kmh'),'humidity_pct': w.get('humidity_pct'),'temperature_c': w.get('temperature_c'),
+								 'moon_sep_deg': round(float(separation(alt,az,g.moon_alt[k],g.moon_az[k])),0) if g.moon_alt[k] > 0 else None,
+								 'sun_alt_deg': round(float(g.sun_alt[k]),1)})
+
+	def finish(self,reason=None):
+		"""The block just booked (the last entry of tonight's log) with what the page shows of it: its position and setup,
+		the exposures planned and reported, the conditions sampled while it ran, and why it stopped if it failed."""
+		c, d = self.current, self.dsp
+		if not d.log or c is None:
+			return
+		e = d.log[-1]
+		su = self.describe(c['i'],c['start_mjd']) if c.get('i') is not None else {}
+		e.update({k: su.get(k) for k in ('ra_deg','dec_deg','moving','programme_id','magnitude','too')})
+		e.update(exposures=c.get('exposures'),results=list(self.cur_results),samples=list(self.cur_samples),reason=reason,
+				 start_utc=iso(e['start_mjd']),end_utc=iso(e['end_mjd']))
+		self.cur_samples = []
 
 	def ingest(self,mjd):
 		"""New exposure results: tonight's log, the observing record, and the running block's results."""
@@ -329,9 +367,12 @@ class Runner():
 		self.ingest(mjd)
 		self.others_done()
 		if self.current is not None:
+			self.sample(mjd,cond)
 			st = self.executor(mjd)
 			if st != 'running':
 				d.record(self.current,mjd,st[1],st[0],n_good=st[2],good_s=st[3])
+				why = next((r.get('reason') or 'aborted by the telescope' for r in self.cur_results if r['status'] == 'aborted'),None) if st[0] == 'aborted' else None
+				self.finish(why)
 				self.current, self.cur_results = None, []
 		dec = d.decide(mjd,cond,self.current)
 		if dec['action'] in ('close','abort','interrupt') and self.current is not None:
@@ -340,10 +381,13 @@ class Runner():
 				d.record(self.current,mjd,n,'aborted',n_good=ng,good_s=gs)
 			else:
 				d.record(self.current,mjd,self.exposures_done(mjd),'aborted')
+			why = dec.get('reason') or dec.get('reasons')
+			self.finish('; '.join(why) if isinstance(why,list) else why)
 			self.current, self.cur_results = None, []
 		if dec['action'] in ('start','interrupt'):
 			self.current = {k: v for k, v in dec.items() if k not in ('action','reason')}
-			self.cur_results = []
+			self.cur_results, self.cur_samples = [], []
+			self.sample(mjd,cond)
 		queue = d.project(mjd,self.current)
 		ids = {r['id']: i for i, r in enumerate(d.requests)}
 		block = None
