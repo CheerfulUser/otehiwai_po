@@ -21,6 +21,12 @@ def night_date(now,lon):
 	return (now + timedelta(hours=lon / 15.0 - 12)).strftime('%Y-%m-%d')
 
 
+def build_from(telescope,date,lead_h):
+	"""When the night of date starts to be scheduled (MJD): lead_h hours before its sunset (the Sun at the horizon)."""
+	sunset = night_bounds(telescope,date,sun_alt=0.0)[0]
+	return None if sunset is None else sunset - lead_h / 24.0
+
+
 def build(telescope,date,cache_dir,inbox_dir=None,now_mjd=None,programmes=None):
 	"""
 	The pool: {'telescope', 'date', 'night_mjd', 'built_mjd', 'requests', 'errors'}.
@@ -61,10 +67,17 @@ def main():
 	ap.add_argument('--inbox')
 	a = ap.parse_args()
 	pools = {}
+	lead_h = load_config('programmes.json')['dispatch'].get('build_lead_h')
 	for name in a.telescope.split(','):
 		tel = Telescope(name)
 		date = a.date or night_date(datetime.now(timezone.utc),tel.lon)
+		start = build_from(tel,date,lead_h) if lead_h is not None and not a.date else None
+		if start is not None and Time.now().mjd < start:   # tonight's schedule is not built yet: the last one stays
+			print(f"{name}: the night of {date} is scheduled from {Time(start,format='mjd').isot[:16]} UTC ({lead_h:g} h before sunset)",flush=True)
+			continue
 		pools[name] = build(tel,date,os.path.join(a.out,'cache'),a.inbox)
+	if not pools:
+		return
 	if len(pools) > 1:
 		from .allocate import allocate
 		alloc = load_config('programmes.json').get('allocation',{})
