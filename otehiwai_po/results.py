@@ -101,6 +101,31 @@ def write_result(root,telescope,block_id,exposure,status,reason=None,filter=None
 								  'exptime_s': exptime_s,'start_utc': start_utc,'end_utc': end_utc,'file': file,'metrics': metrics}],date)
 
 
+def read_new(path,seen):
+	"""
+	Exposures in the night's file not in seen (a set of keys, updated here), in file order. Entries that are not valid
+	results are reported once and skipped.
+	"""
+	try:
+		rows = load(path)
+	except (OSError,ValueError) as e:   # mid-write or malformed: try again next step
+		print(f'results file {path} not read: {e}',flush=True)
+		return []
+	out = []
+	for i, r in enumerate(rows):
+		k = key(r) if isinstance(r,dict) else f'invalid:{i}'
+		if k in seen:
+			continue
+		seen.add(k)
+		miss = [f for f in REQUIRED if not isinstance(r,dict) or r.get(f) in (None,'')]
+		if miss or r['status'] not in STATUSES:
+			print(f"results file {path}: entry {i} skipped ({'missing ' + str(miss) if miss else 'status ' + repr(r['status'])})",flush=True)
+			continue
+		r = dict(r,exposure=int(r['exposure']))
+		out.append(r)
+	return out
+
+
 def main():
 	ap = argparse.ArgumentParser(description='Append one exposure result for the dynamic scheduler.')
 	ap.add_argument('--root',required=True,help='results root (on whetu /home/phys/astronomy/rri38/observation)')
