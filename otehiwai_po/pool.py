@@ -55,22 +55,29 @@ def build(telescope,date,cache_dir,inbox_dir=None,now_mjd=None,programmes=None):
 
 def main():
 	ap = argparse.ArgumentParser()
-	ap.add_argument('--telescope',default='moa')
+	ap.add_argument('--telescope',default='moa',help='one telescope, or several (moa,bc) built together and allocated (otehiwai_po.allocate)')
 	ap.add_argument('--out',required=True)
 	ap.add_argument('--date')
 	ap.add_argument('--inbox')
 	a = ap.parse_args()
-	tel = Telescope(a.telescope)
-	date = a.date or night_date(datetime.now(timezone.utc),tel.lon)
-	p = build(tel,date,os.path.join(a.out,'cache'),a.inbox)
+	pools = {}
+	for name in a.telescope.split(','):
+		tel = Telescope(name)
+		date = a.date or night_date(datetime.now(timezone.utc),tel.lon)
+		pools[name] = build(tel,date,os.path.join(a.out,'cache'),a.inbox)
+	if len(pools) > 1:
+		from .allocate import allocate
+		alloc = load_config('programmes.json').get('allocation',{})
+		allocate(pools,small=alloc.get('small','bc'),large=alloc.get('large','moa'))
 	os.makedirs(a.out,exist_ok=True)
-	path = os.path.join(a.out,f'pool_{tel.name}.json')
-	json.dump(p,open(path + '.tmp','w'))
-	os.replace(path + '.tmp',path)
-	by = {}
-	for r in p['requests']:
-		by[r['programme']] = by.get(r['programme'],0) + 1
-	print(f"{path}: {len(p['requests'])} requests {by}; errors {p['errors']}",flush=True)
+	for name, p in pools.items():
+		path = os.path.join(a.out,f'pool_{name}.json')
+		json.dump(p,open(path + '.tmp','w'))
+		os.replace(path + '.tmp',path)
+		by = {}
+		for r in p['requests']:
+			by[r['programme']] = by.get(r['programme'],0) + 1
+		print(f"{path}: {len(p['requests'])} requests {by}; errors {p['errors']}",flush=True)
 
 
 if __name__ == '__main__':

@@ -8,7 +8,7 @@ import numpy as np
 from astropy.coordinates import SkyCoord
 import astropy.units as u
 from ..request import make_request
-from ..exptime import exposures
+from ..exptime import exposures, bands_for
 from .cache import cached
 
 LOOK_URL = 'https://neoexchange.lco.global/lookproject/'
@@ -64,7 +64,7 @@ def requests(telescope,cfg,cache_dir,table=None,created=None):
 			ra, dec = float(row['R.A.']), float(row['Dec.'])
 		rate = float(row['Rate ("/min)'])
 		pr = row.get('priority') or look_priority(row,cfg)
-		exps = exposures(telescope,cfg['filters'],v,cfg['snr'],block_s=priority_time(pr),rate=rate)
+		exps = exposures(telescope,bands_for(cfg,telescope),v,cfg['snr'],block_s=priority_time(pr),rate=rate)
 		exp = exps[0]['exptime']
 		meta = {'needs_nonsidereal': bool(rate * exp / 60 > telescope.max_trail_arcsec)} if telescope.max_trail_arcsec else {}
 		out.append(make_request('look',str(row['Target Name']),exps,pr,ra=ra,dec=dec,magnitude=v,rate=rate,

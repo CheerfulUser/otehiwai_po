@@ -94,15 +94,22 @@ rounded up),
 	return {'exptime': t,'snr': pred,'snr_target': float(snr_target),'basis': basis,'limit': limit}
 
 
+def bands_for(cfg,telescope):
+	"""A programme's bands on a telescope: its telescope_filters entry for the telescope, else filters, else filter."""
+	return (cfg.get('telescope_filters') or {}).get(telescope.name) or cfg.get('filters') or [cfg['filter']]
+
+
 def exposures(telescope,bands,magnitude,snr_target,count=None,block_s=None,rate=None,depth_mag=None,**conditions):
 	"""
-	The exposure list of a request over bands, each from plan(); count per band, or as many as fit block_s with the
-	readout. Every exposure carries its predicted and target S/N and the basis of its time.
+	The exposure list of a request over bands, each from plan(); count per band, or as many as fit the band's share of
+	block_s (block_s split equally between the bands) with the readout. Every exposure carries its predicted and target
+	S/N and the basis of its time.
 	"""
 	out = []
+	share = block_s / max(len(bands),1) if block_s is not None else None
 	for b in bands:
 		b = telescope.band_map.get(b,b)   # a band the telescope does not have, in its nearest band (telescopes.json band_map)
 		p = plan(telescope,b,magnitude,snr_target,rate=rate,depth_mag=depth_mag,**conditions)
-		n = count if count is not None else max(1,int(block_s // (p['exptime'] + telescope.readout_s)))
+		n = count if count is not None else max(1,int(share // (p['exptime'] + telescope.readout_s)))
 		out.append({'filter': b,'exptime': p['exptime'],'count': int(n),'snr': p['snr'],'snr_target': p['snr_target'],'basis': p['basis'],'limit': p['limit']})
 	return out

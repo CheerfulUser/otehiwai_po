@@ -32,7 +32,18 @@
    "weight": 1.0,
    "time_limit_h": null,
    "time_limit_start": null,
-   "programme_id": "MJO-T01"
+   "programme_id": "MJO-T01",
+   "telescope_filters": {
+    "moa": [
+     "R"
+    ],
+    "bc": [
+     "g",
+     "r",
+     "i"
+    ]
+   },
+   "telescope_filters_note": "Ryan Ridden, 2026-12-08: 'all test programs will request moa r on moa'; 'allow gri on B&C'"
   },
   "look": {
    "name": "Active small bodies (LOOK)",
@@ -90,7 +101,18 @@
    "weight": 1.0,
    "time_limit_h": null,
    "time_limit_start": null,
-   "programme_id": "MJO-T02"
+   "programme_id": "MJO-T02",
+   "telescope_filters": {
+    "moa": [
+     "R"
+    ],
+    "bc": [
+     "g",
+     "r",
+     "i"
+    ]
+   },
+   "telescope_filters_note": "Ryan Ridden, 2026-12-08: 'all test programs will request moa r on moa'; 'allow gri on B&C'"
   },
   "fink": {
    "name": "Cosmic Cataclysms (Fink / LSST alerts)",
@@ -120,7 +142,18 @@
    "weight": 1.0,
    "time_limit_h": null,
    "time_limit_start": null,
-   "programme_id": "MJO-T03"
+   "programme_id": "MJO-T03",
+   "telescope_filters": {
+    "moa": [
+     "R"
+    ],
+    "bc": [
+     "g",
+     "r",
+     "i"
+    ]
+   },
+   "telescope_filters_note": "Ryan Ridden, 2026-12-08: 'all test programs will request moa r on moa'; 'allow gri on B&C'"
   },
   "inbox": {
    "name": "Manual and external requests (inbox folder)",
@@ -242,5 +275,12 @@
   "source": "Repeats in other filters as in mjo_feeds scheduler_plans.py (Ryan: 'repeat observations in different filters are always good to fill holes'); cadence and priorities to set",
   "other_filters_note": "MOA observes in R only (Ryan Ridden, 2026-12-08), so there are no other-filter repeats on MOA; the list applies to telescopes with more than one filter (B&C g, r, i)"
  },
- "programme_id_note": "Programme IDs for the dynamic-scheduler test run (Ryan Ridden, 2026-12-08: 'assign each of the main programs a program id to use in this testing'): MJO-T01 NEOCP follow-up, MJO-T02 LOOK, MJO-T03 Fink alerts, MJO-T04 LSST shadow, MJO-T00 manual and external requests. Test run: NEOCP, LOOK, Fink and manual requests on MOA and the B&C; the LSST shadow (one pointing per deep-drilling field) on MOA only."
+ "programme_id_note": "Programme IDs for the dynamic-scheduler test run (Ryan Ridden, 2026-12-08: 'assign each of the main programs a program id to use in this testing'): MJO-T01 NEOCP follow-up, MJO-T02 LOOK, MJO-T03 Fink alerts, MJO-T04 LSST shadow, MJO-T00 manual and external requests. Test run: NEOCP, LOOK, Fink and manual requests on MOA and the B&C; the LSST shadow (one pointing per deep-drilling field) on MOA only.",
+ "allocation": {
+  "telescopes": [
+   "moa",
+   "bc"
+  ],
+  "note": "Ryan Ridden, 2026-12-08: 'moa and B&C should not have the same targets. targets should be allocated on what filters are needed, snr, and brightness of the source'. Each request goes to one telescope (otehiwai_po.allocate): a request only one telescope can take goes there; otherwise the B&C when its exposures reach the programme's S/N in every band it would use (g, r, i) within its exposure and trailing limits (a source bright enough for the 0.6 m), else MOA (R). Built jointly by python -m otehiwai_po.pool --telescope moa,bc."
+ }
 }
