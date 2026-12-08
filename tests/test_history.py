@@ -175,3 +175,15 @@ def test_thin_cloud_allowed_with_longer_exposures_thick_cloud_not():
 	cur = dict(thin)
 	assert d.decide(M0 + 0.21,sky(0.6),current=cur)['action'] == 'abort'
 	assert d.decide(M0 + 0.21,sky(0.4),current=cur)['action'] == 'continue'
+
+
+def test_cloud_exposures_from_the_calculator_keep_the_snr():
+	from otehiwai_po.exptime import exposures
+	ex = exposures(TEL,['R'],19.0,10,count=2)                 # clear-sky plan from the MOA detector model
+	r = make_request('look','B',ex,5,ra=60.0,dec=-60.0,magnitude=19.0)
+	d = Dispatcher(TEL,[r],M0,M1)
+	cp = d.cloud_plan(0,0.5)['R']                              # half a magnitude of cloud
+	assert cp['basis'] == 'calculator' and cp['exptime'] > ex[0]['exptime'] and cp['snr'] >= 10 - 1e-6
+	f = cp['exptime'] / ex[0]['exptime']
+	assert 10 ** (0.4 * 0.5) - 0.05 <= f <= 10 ** (0.8 * 0.5) + 0.05   # between the source- and sky-limited cases
+	assert d.cloud_plan(0,0.0)['R']['exptime'] == ex[0]['exptime']

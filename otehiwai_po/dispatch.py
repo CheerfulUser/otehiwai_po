@@ -126,6 +126,7 @@ class Dispatcher():
 		self.cs = np.concatenate([np.zeros((n,1),dtype=int),np.cumsum(ok,axis=1)],axis=1)
 		self.cum = [exposure_times(r,self.tel) for r in reqs]
 		self.exps = [exposure_list(r) for r in reqs]
+		self._cloud_cache = {}
 		# longest single exposure each request may take: the telescope's limit and, for a moving target, its trailing limit
 		cap = self.tel.max_exptime_s if self.tel.max_exptime_s is not None else np.inf
 		self.exp_cap = np.array([min(cap,float(self.tel.max_exptime(r['rate']))) if r.get('rate') and self.tel.max_trail_arcsec else cap
@@ -200,10 +201,41 @@ class Dispatcher():
 		ext = np.where(np.isfinite(op),-2.5 * np.log10(np.clip(1 - np.nan_to_num(op),1e-4,1)),0.0)
 		return ext, 10 ** (0.8 * ext)
 
-	def scaled_times(self,i,scale):
-		"""Request i's remaining exposures with times lengthened by scale, each up to the request's longest exposure."""
-		cap = self.exp_cap[i]
-		return [(f,float(np.ceil(t * scale)) if t * scale <= cap else float(max(t,cap))) for f, t in self.exps[i][self.p[i]:]]
+	def cloud_plan(self,i,ext):
+		"""
+		Request i's exposure time per band under ext mag of cloud, from the exposure time calculator (exptime.plan) for
+		the source dimmed by the cloud (its magnitude, or for a depth-based request its programme's depth_mag, plus ext)
+		at the band's target S/N, within the telescope's exposure limits and a moving target's trailing limit. Bands
+		without a detector model or S/N target scale by 10^(0.8 ext) up to the request's longest exposure. Returns
+		{band: {'exptime', 'snr', 'snr_target', 'basis', 'limit'}}, cached per request and 0.01 mag.
+		"""
+		from .exptime import plan
+		key = (i,round(float(ext),2))
+		if key in self._cloud_cache:
+			return self._cloud_cache[key]
+		r = self.requests[i]
+		pc = self.cfg.get('programmes',{}).get(r['programme'],{})
+		out = {}
+		for e in r['exposures']:
+			b, t = e['filter'], float(e['exptime'])
+			model = self.tel.detector and b in self.tel.detector.get('bands',{}) and e.get('snr_target')
+			src = r.get('magnitude')
+			if model and (src is not None or pc.get('depth_mag') is not None):
+				q = plan(self.tel,b,src + ext if src is not None else None,e['snr_target'],rate=r.get('rate'),
+						 depth_mag=None if src is not None else pc['depth_mag'] + ext)
+				out[b] = {'exptime': float(max(q['exptime'],t if ext <= 0 else 0)),'snr': q['snr'],'snr_target': e['snr_target'],
+						  'basis': 'calculator','limit': q['limit']}
+			else:
+				f = t * 10 ** (0.8 * ext)
+				out[b] = {'exptime': float(np.ceil(f)) if f <= self.exp_cap[i] else float(max(t,self.exp_cap[i])),'snr': None,
+						  'snr_target': e.get('snr_target'),'basis': 'factor','limit': None if f <= self.exp_cap[i] else 'cap'}
+		self._cloud_cache[key] = out
+		return out
+
+	def cloud_times(self,i,ext):
+		"""Request i's remaining exposures as (filter, exptime) under ext mag of cloud (cloud_plan)."""
+		cp = self.cloud_plan(i,ext)
+		return [(f,cp[f]['exptime'] if f in cp else t) for f, t in self.exps[i][self.p[i]:]]
 
 	def candidates(self,mjd,cond,exclude=()):
 		"""
@@ -219,9 +251,11 @@ class Dispatcher():
 		op = cond.opacity(alt,az)
 		ext, scale = self.extinction_scale(op)
 		clear_now = ext <= self.max_ext if self.max_ext is not None else ~(op >= self.clear)   # unknown does not hold a block back
-		# exposures lengthened under thin cloud: the open-shutter time and the block's duration grow by the same seconds
-		if np.any(scale > 1):
-			open_c = np.array([sum(t for _, t in self.scaled_times(j,scale[j])) if scale[j] > 1 else self.open_s[j] for j in range(n)])
+		# exposures lengthened under thin cloud by the exposure time calculator: the open-shutter time and the block's
+		# duration grow by the same seconds
+		thin = clear_now & (ext >= 0.005)
+		if np.any(thin):
+			open_c = np.array([sum(t for _, t in self.cloud_times(j,ext[j])) if thin[j] else self.open_s[j] for j in range(n)])
 		else:
 			open_c = self.open_s
 		dur = self.dur + (open_c - self.open_s)
@@ -374,11 +408,19 @@ class Dispatcher():
 		cov, pra, pdec = self.covers(b,getattr(self,'_eligible',np.zeros(len(self.requests),dtype=bool))) if self.p[b] == 0 else ([],None,None)
 		return {'covers': [self.requests[j]['id'] for j in cov],'pointing': [pra,pdec],'i': b,'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
 				'start_mjd': mjd,'overhead_s': float(info['overhead_s'][b]),'duration_s': float(info['duration_s'][b]) if 'duration_s' in info else float(self.dur[b]),
-				'exposures': self.scaled_times(b,float(info['exp_scale'][b])) if 'exp_scale' in info else self.exps[b][self.p[b]:],
-				'cloud_ext_mag': float(info['extinction_mag'][b]) if 'extinction_mag' in info else 0.0,
-				'exp_scale': float(info['exp_scale'][b]) if 'exp_scale' in info else 1.0,
+				**self.cloud_fields(b,float(info['extinction_mag'][b]) if 'extinction_mag' in info else 0.0),
 				'alt': float(info['alt'][b]),'az': float(info['az'][b]),
 				'p_clear': float(info['p_clear'][b]),'urgency': float(info['urgency'][b])}
+
+	def cloud_fields(self,b,ext):
+		"""The block's exposures under ext mag of cloud and how they were set: cloud_ext_mag, exp_scale (the ratio of the
+		open-shutter time to the clear-sky plan) and cloud_plan (per band: exposure, predicted S/N, target, basis)."""
+		clear = self.exps[b][self.p[b]:]
+		if ext < 0.005:
+			return {'exposures': clear,'cloud_ext_mag': float(ext),'exp_scale': 1.0,'cloud_plan': None}
+		ex = self.cloud_times(b,ext)
+		return {'exposures': ex,'cloud_ext_mag': float(ext),'exp_scale': sum(t for _, t in ex) / max(sum(t for _, t in clear),1e-9),
+				'cloud_plan': self.cloud_plan(b,ext)}
 
 	def record(self,blk,end_mjd,n_done,status,n_good=None,good_s=None):
 		"""
