@@ -16,8 +16,6 @@
    "filter": "R",
    "block_s": 900,
    "block_note": "Requirements doc: time-critical blocks under 1 h; length to set",
-   "max_unc_fov_fraction": 0.5,
-   "unc_note": "3-sigma position uncertainty within this fraction of the field half-width: to set",
    "poll_s": 600,
    "share": null,
    "list_url": "https://minorplanetcenter.net/iau/NEO/toconfirm_tabular.html",
@@ -49,7 +47,12 @@
      "r": 5
     }
    },
-   "telescope_snr_note": "Ryan Ridden, 2026-12-08: 'up the b&C limit to 5snr for neos', then 'not all b&c filters need to be 5 snr': on the B&C r (the astrometry band) at S/N 5, g and i at the programme's snr 3; MOA keeps 3"
+   "telescope_snr_note": "Ryan Ridden, 2026-12-08: 'up the b&C limit to 5snr for neos', then 'not all b&c filters need to be 5 snr': on the B&C r (the astrometry band) at S/N 5, g and i at the programme's snr 3; MOA keeps 3",
+   "uncertainty": "scout",
+   "unknown_unc_telescopes": [
+    "moa"
+   ],
+   "uncertainty_note": "Ryan Ridden, 2026-12-08: 'the 3sig error region should fall within the detector with some margin'. JPL Scout's 1-sigma plane-of-sky uncertainty, interpolated to the end of the night: an object is offered to a telescope only if 3 sigma <= half the side of its field (square of fov_deg2) - field_margin_deg (MOA 41.3 arcmin, B&C 11.3 arcmin). Objects without a Scout uncertainty go to unknown_unc_telescopes only (MOA, the widest field). Replaces the unused max_unc_fov_fraction placeholder."
   },
   "look": {
    "name": "Active small bodies (LOOK)",
