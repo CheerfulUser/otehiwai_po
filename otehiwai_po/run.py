@@ -139,6 +139,25 @@ class Runner():
 								  ('block_id','exposure','status','reason','filter','exptime_s','start_utc','end_utc','file','metrics')}})
 			if self.current is not None and r['block_id'] == self.current['id']:
 				self.cur_results = [x for x in self.cur_results if x['exposure'] != r['exposure']] + [r]
+			self.book_unscheduled(r,mjd)
+
+	def book_unscheduled(self,r,mjd):
+		"""
+		An exposure of an unscheduled programme (block_id '<programme>:<label>' with the programme marked scheduled false,
+		e.g. 'engineering:focus-run' for MJO-E00): its good time is booked to the programme tonight and in the observing
+		record, as a one-exposure block.
+		"""
+		prog = str(r['block_id']).split(':',1)[0]
+		pc = self.cfg['programmes'].get(prog)
+		if not pc or pc.get('scheduled',True):
+			return
+		good = r['status'] == 'good'
+		t = float(r.get('exptime_s') or 0) if good else 0.0
+		d = self.dsp
+		d.used[prog] = d.used.get(prog,0.0) + t
+		d.history.add({'kind': 'block','mjd': float(mjd),'start_mjd': float(mjd),'telescope': self.tel.name,'programme': prog,
+					   'key': str(r['block_id']),'id': str(r['block_id']),'name': str(r['block_id']).split(':',1)[-1],
+					   'status': r['status'],'n_exp': 1,'n_good': int(good),'open_s': t,'elapsed_s': float(r.get('exptime_s') or 0)})
 
 	def results_path(self):
 		return obs_path(self.results_root,self.tel.name,self.date)

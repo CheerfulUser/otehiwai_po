@@ -340,7 +340,8 @@ class Dispatcher():
 		used = dict(self.hist_used)
 		for p, v in self.used.items():
 			used[p] = used.get(p,0.0) + v
-		tot = sum(used.values())
+		# unscheduled programmes (engineering) are booked but kept out of the share balance between programmes
+		tot = sum(v for p, v in used.items() if progs.get(p,{}).get('scheduled',True))
 		lo, hi = d.get('share_clip',[0.25,4.0])
 		cmax, gam = d.get('cadence_max',3.0), d.get('cadence_gamma',1.0)
 		share, weight, cadw = np.ones(n), np.ones(n), np.ones(n)

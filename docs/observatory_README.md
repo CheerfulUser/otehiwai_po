@@ -95,7 +95,7 @@ One JSON object, rewritten every 30 s. Times are ISO UTC (`2026-12-08T09:40:12Z`
 | Field | Meaning |
 |---|---|
 | `id`, `name` | As above |
-| `programme`, `programme_id`, `programme_name` | Programme key, test ID (MJO-T00 manual requests, T01 NEOCP, T02 LOOK, T03 Fink alerts, T04 LSST shadow), and name |
+| `programme`, `programme_id`, `programme_name` | Programme key, test ID (MJO-T00 manual requests, T01 NEOCP, T02 LOOK, T03 Fink alerts, T04 LSST shadow; MJO-E00 engineering, never scheduled), and name |
 | `priority`, `too` | Priority; `true` for a target of opportunity |
 | `ra_deg`, `dec_deg`, `ra_hms`, `dec_dms`, `equinox` | Position (J2000; for a moving target, at the start) |
 | `moving`, `rate_ra_arcsec_min`, `rate_dec_arcsec_min` | Moving target, and its rates on the sky (arcsec/min; RA rate includes cos Dec) |
@@ -147,6 +147,8 @@ How to write it:
 - **Write it whole, then rename:** write `<file>.tmp` and then rename it over `<file>`, so the scheduler never reads half a file. An unreadable file is retried at the next step.
 - **Invalid entries:** an entry missing a required field, or with any other status, is reported in the scheduler's log and skipped.
 - **Writing from whetu:** `python -m otehiwai_po.results --root /home/phys/astronomy/rri38/observatory/observations --telescope moa --block 'look:C/2022 E3' --exposure 1 --status good --filter R --exptime 259 --file MOA_0001.fits --metric fwhm_arcsec=2.1`, run in the otehiwai_po clone. From Python it is `otehiwai_po.results.write_result(...)`, which appends under a lock.
+
+**Engineering observations (MJO-E00).** Frames taken outside the schedule for engineering (focus runs, pointing tests and so on) go in the same file, with a `block_id` of `engineering:<label>` (for example `engineering:focus-run`), numbered 1, 2, ... within that label. They are never scheduled. Their good exposure time is booked to MJO-E00 in the observing record and the night's totals, and kept out of the balance of time between the science programmes.
 
 What the scheduler does with results:
 - Each good exposure counts toward the visit, and its exposure time toward the programme's time.

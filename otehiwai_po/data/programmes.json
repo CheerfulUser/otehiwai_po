@@ -231,6 +231,21 @@
    "time_limit_h": null,
    "time_limit_start": null,
    "programme_id": "MJO-T04"
+  },
+  "engineering": {
+   "name": "Unscheduled engineering observations",
+   "programme_id": "MJO-E00",
+   "telescopes": [
+    "moa",
+    "bc"
+   ],
+   "scheduled": false,
+   "too": false,
+   "share": null,
+   "weight": 1.0,
+   "time_limit_h": null,
+   "time_limit_start": null,
+   "note": "Ryan Ridden, 2026-12-08: 'make a program MJO-E00 which is for unscheduled engineering observations'. Never scheduled (no requests; pool skips scheduled false). Observers report engineering frames in the night's observation file with block_id 'engineering:<label>' (e.g. 'engineering:focus-run'); good exposure time is booked to MJO-E00 in the observing record and tonight's totals, and kept out of the share balance between programmes."
   }
  },
  "dispatch": {
@@ -285,7 +300,7 @@
   "source": "Repeats in other filters as in mjo_feeds scheduler_plans.py (Ryan: 'repeat observations in different filters are always good to fill holes'); cadence and priorities to set",
   "other_filters_note": "MOA observes in R only (Ryan Ridden, 2026-12-08), so there are no other-filter repeats on MOA; the list applies to telescopes with more than one filter (B&C g, r, i)"
  },
- "programme_id_note": "Programme IDs for the dynamic-scheduler test run (Ryan Ridden, 2026-12-08: 'assign each of the main programs a program id to use in this testing'): MJO-T01 NEOCP follow-up, MJO-T02 LOOK, MJO-T03 Fink alerts, MJO-T04 LSST shadow, MJO-T00 manual and external requests. Test run: NEOCP, LOOK, Fink and manual requests on MOA and the B&C; the LSST shadow (one pointing per deep-drilling field) on MOA only.",
+ "programme_id_note": "Programme IDs for the dynamic-scheduler test run (Ryan Ridden, 2026-12-08: 'assign each of the main programs a program id to use in this testing'): MJO-T01 NEOCP follow-up, MJO-T02 LOOK, MJO-T03 Fink alerts, MJO-T04 LSST shadow, MJO-T00 manual and external requests. Test run: NEOCP, LOOK, Fink and manual requests on MOA and the B&C; the LSST shadow (one pointing per deep-drilling field) on MOA only. MJO-E00: unscheduled engineering observations (reported, not scheduled).",
  "allocation": {
   "telescopes": [
    "moa",

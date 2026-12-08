@@ -34,3 +34,28 @@ def test_reported_good_time_is_charged_exactly():
 	assert b['n_good'] == 2 and b['open_s'] == 120.0
 	assert not [x for x in h.records if x['kind'] == 'visit']   # the visit needs its third good exposure
 
+
+
+def test_engineering_exposures_booked_to_mjo_e00_not_scheduled(tmp_path):
+	import os
+	from otehiwai_po.observatory import load_config
+	from otehiwai_po.pool import build
+	from otehiwai_po.run import Runner
+	from otehiwai_po.dispatch import Dispatcher
+	cfg = load_config('programmes.json')
+	assert cfg['programmes']['engineering']['programme_id'] == 'MJO-E00' and cfg['programmes']['engineering']['scheduled'] is False
+	# booking: a runner with an empty pool reads two engineering frames, one good
+	pool = {'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [],'errors': {}}
+	json.dump(pool,open(tmp_path / 'pool_moa.json','w'))
+	r = Runner('moa',str(tmp_path / 'pool_moa.json'),str(tmp_path),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'))
+	r.load()
+	write_result(str(tmp_path / 'obs'),'moa','engineering:focus-run',1,'good',exptime_s=30,date='2026-11-30')
+	write_result(str(tmp_path / 'obs'),'moa','engineering:focus-run',2,'bad',reason='test',exptime_s=30,date='2026-11-30')
+	r.ingest(M0 + 0.1)
+	assert r.dsp.used['engineering'] == 30.0
+	assert r.dsp.history.time_used()['engineering']['open_s'] == 30.0
+	# kept out of the share balance: a science programme's share weight ignores it
+	d = Dispatcher(TEL,[make_request('look','A',[{'filter': 'R','exptime': 60,'count': 1}],5,ra=60.0,dec=-60.0)],M0,M1,
+				   dict(cfg,programmes={**cfg['programmes'],'look': dict(cfg['programmes']['look'],share=1.0)}))
+	d.used = {'engineering': 5000.0,'look': 100.0}
+	assert d.programme_weights(M0 + 0.1)[0][0] == 1.0

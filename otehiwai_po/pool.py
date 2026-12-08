@@ -29,7 +29,7 @@ def build(telescope,date,cache_dir,inbox_dir=None,now_mjd=None,programmes=None):
 	tel = telescope if isinstance(telescope,Telescope) else Telescope(telescope)
 	m0, m1 = night_bounds(tel,date)
 	now_mjd = now_mjd or Time.now().mjd
-	progs = {k: v for k, v in cfg['programmes'].items() if tel.name in v.get('telescopes',[])}
+	progs = {k: v for k, v in cfg['programmes'].items() if tel.name in v.get('telescopes',[]) and v.get('scheduled',True)}
 	reqs, errors = [], {}
 	steps = {'look': lambda c: look.requests(tel,c,cache_dir),
 			 'neo': lambda c: neo.requests(tel,c,cache_dir,m0,m1,now_mjd),
