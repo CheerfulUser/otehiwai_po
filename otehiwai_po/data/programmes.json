@@ -193,7 +193,7 @@
    ],
    "too": false,
    "priority": 9,
-   "note": "Requirements doc science cases: the LSST shadow survey images LSST fields with MOA and fills any available time. One MOA pointing per LSST Deep Drilling Field, revisited every cadence_s while observable.",
+   "note": "Requirements doc science cases: the LSST shadow survey images LSST fields with MOA and fills any available time. One MOA pointing per LSST Deep Drilling Field, one visit per field per night.",
    "ddf": [
     [
      "ELAIS-S1 DDF",
@@ -229,9 +229,9 @@
    "ddf_source": "Rubin survey-strategy locations (survey-strategy.lsst.io), as scheduler_plans.py DDF",
    "filter": "R",
    "count": 3,
-   "cadence_s": 3600,
-   "cadence_source": "scheduler_plans.py SHADOW_CADENCE_H",
-   "visits": 12,
+   "cadence_s": null,
+   "cadence_source": "Ryan Ridden, 2026-12-09: 'the deep drilling fields only need one coverage per night, not 1 per hour' (was 12 visits 3600 s apart, scheduler_plans.py SHADOW_CADENCE_H); one visit per field per night, the nightly cadence weight (target_cadence_days 1) bringing each field back the next night",
+   "visits": 1,
    "share": null,
    "snr": 5,
    "depth_mag": 22.0,
