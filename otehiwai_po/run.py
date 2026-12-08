@@ -226,6 +226,17 @@ class Runner():
 			out['last_night'] = bool(d.later_nights()[i] == 0)
 		return out
 
+	def target_index(self,mjd):
+		"""Every target in the night's pool for this telescope, for name look-up on the site: name, id, programme ID, and
+		J2000 position now (moving targets along their track)."""
+		d = self.dsp
+		out = []
+		for r in d.requests:
+			ra, dec = (float(x[0]) for x in positions(r,[mjd]))
+			out.append({'name': r['name'],'id': r['id'],'programme_id': self.cfg['programmes'].get(r['programme'],{}).get('programme_id'),
+						'ra_deg': round(ra,5),'dec_deg': round(dec,5),'moving': 'track' in r})
+		return out
+
 	def sky(self,mjd):
 		"""Sun and Moon now and the telescope's limits, for the observer's sky view."""
 		d, t = self.dsp, self.tel
@@ -281,6 +292,7 @@ class Runner():
 							  jumped_utc=self.jumped.get(q['id']))
 						 for q in queue if q['id'] in ids],
 			   'tonight': d.log,'used_s': d.used,'exposure_results': self.exp_log[-200:],'results_file': self.results_path(),'night': self.date,'pool_built_utc': iso(self.pool_mjd),
+			   'targets': self.target_index(mjd),
 			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
 							  if self.tel.name in v.get('telescopes',[])}}
 		os.makedirs(os.path.join(self.out,self.tel.name),exist_ok=True)
