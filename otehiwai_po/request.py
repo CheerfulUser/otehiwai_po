@@ -11,7 +11,9 @@ def make_request(programme,name,exposures,priority,ra=None,dec=None,track=None,t
 	"""
 	A request dict. Fixed target: ra, dec (deg, ICRS). Moving target: track = {'mjd': [...], 'ra': [...], 'dec': [...]}.
 	exposures: list of {'filter', 'exptime', 'count'}. priority: lower first; 0 marks a target of opportunity that
-	may interrupt. windows: list of [mjd0, mjd1] (default the whole night). created: mjd before which the request does
+	may interrupt. windows: list of [start, end] as mjd or ISO UTC times (default the whole night); or limits
+	nights=['YYYY-MM-DD', ...]: observable only in those nights (dusk to dawn, set by the Dispatcher for its
+	telescope). created: mjd before which the request does
 	not exist (alerts in replay). limits: per-request min_alt_deg, max_airmass, min_moon_deg, sun_max_alt_deg.
 	"""
 	r = {'id': f'{programme}:{name}','programme': programme,'name': name,'exposures': exposures,
@@ -37,7 +39,17 @@ def check(r):
 	for e in r['exposures']:
 		if not {'filter','exptime','count'} <= set(e):
 			raise ValueError(f"request {r['id']} exposure needs filter, exptime, count")
+	if r.get('windows'):
+		r['windows'] = [[as_mjd(a),as_mjd(b)] for a, b in r['windows']]
 	return r
+
+
+def as_mjd(t):
+	"""mjd from an mjd number or an ISO UTC time string."""
+	if isinstance(t,str):
+		from astropy.time import Time
+		return float(Time(t,scale='utc').mjd)
+	return float(t)
 
 
 def duration(r,telescope,start_filter=None):

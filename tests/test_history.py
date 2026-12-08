@@ -78,3 +78,18 @@ def test_priority_is_a_weight_so_an_overdue_underserved_target_can_win():
 def test_target_of_opportunity_still_first():
 	d = Dispatcher(TEL,[req('F',61.0,-60.0,'fink',priority=1),req('N',62.0,-60.0,'neo',priority=0,too=True)],M0,M1)
 	assert d.decide(M0 + 0.2,Conditions())['name'] == 'N'
+
+
+def test_window_tonight_only_outranks_a_long_window_and_named_nights_limit_visibility():
+	from otehiwai_po.history import History
+	a = req('Tonight',60.0,-60.0,'look',priority=5,windows=[[M0,M1]])
+	b = req('Week',61.0,-60.0,'look',priority=5,windows=[[M0,M1 + 7.0]])
+	d = Dispatcher(TEL,[a,b],M0,M1)
+	ww = d.window_weights()
+	assert ww[0] == d.cfg['dispatch']['window_max'] and ww[1] == 1.0
+	assert d.decide(M0 + 0.2,Conditions())['name'] == 'Tonight'
+	# a request for another night is not observable tonight; ISO windows are accepted
+	c = req('Later',62.0,-60.0,'look',priority=5,nights=['2026-12-05'])
+	e = req('Iso',63.0,-60.0,'look',priority=5,windows=[['2020-01-01T00:00:00','2020-01-02T00:00:00']])
+	d2 = Dispatcher(TEL,[c,e],M0,M1)
+	assert d2.decide(M0 + 0.2,Conditions())['action'] == 'idle'

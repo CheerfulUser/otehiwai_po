@@ -52,11 +52,18 @@ class Dispatcher():
 		self._projecting = False
 		self.set_requests(requests)
 
+	def night_windows(self,r):
+		"""A request limited to named nights ('nights': ['YYYY-MM-DD', ...]) gets those nights as windows."""
+		if r.get('nights') and not r.get('windows'):
+			r = dict(r,windows=[list(night_bounds(self.tel,n)) for n in r['nights']])
+			r['windows'] = [w for w in r['windows'] if w[0] is not None]
+		return r
+
 	def set_requests(self,requests):
 		"""
 		(Re)load the request pool, keeping progress on requests already seen; visibility is recomputed.
 		"""
-		reqs = [check(r) for r in requests if self.tel.name in r.get('telescopes',[self.tel.name])]
+		reqs = [self.night_windows(check(r)) for r in requests if self.tel.name in r.get('telescopes',[self.tel.name])]
 		self.requests = reqs
 		n, g = len(reqs), self.grid
 		nt = len(g.mjd)
@@ -190,13 +197,29 @@ class Dispatcher():
 		urg = np.clip(self.dur / np.maximum(left,self.step_s),0,1)
 		share, weight, cadw = self.programme_weights(mjd)
 		pw = self.priority_weights()
+		ww = self.window_weights()
 		eligible = active & (self.p == 0) & clear_now   # neighbours that still need a whole visit
 		n_extra = (self.nb & eligible[None,:]).sum(axis=1) if len(self.nb) else np.zeros(n)
-		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share * weight * cadw * pw * (1 + n_extra)
+		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share * weight * cadw * pw * ww * (1 + n_extra)
 		self._eligible = eligible
 		info = {'opacity': op,'clear_min': cm,'p_clear': p_clear,'overhead_s': over,'urgency': urg,'alt': alt,'az': az,
-				'share': share,'weight': weight,'cadence_weight': cadw,'priority_weight': pw}
+				'share': share,'weight': weight,'cadence_weight': cadw,'priority_weight': pw,'window_weight': ww}
 		return feasible, merit, info
+
+	def window_weights(self):
+		"""
+		Last-chance weight for requests with observing windows: window_max / (1 + the number of later nights the
+		window still reaches), at least 1. A request that can only be observed tonight gets window_max; one with
+		no window, or with many nights left, gets 1.
+		"""
+		wmax = self.cfg.get('dispatch',{}).get('window_max',3.0)
+		out = np.ones(len(self.requests))
+		for j, r in enumerate(self.requests):
+			if r.get('windows'):
+				end = max(b for _, b in r['windows'])
+				later = max(0.0,np.ceil(end - self.mjd1 - 1e-6))   # later nights reached, counted in days after tonight
+				out[j] = max(1.0,wmax / (1.0 + later))
+		return out
 
 	def priority_weights(self):
 		"""
