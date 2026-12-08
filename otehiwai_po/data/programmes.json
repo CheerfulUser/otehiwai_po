@@ -28,7 +28,9 @@
    "ephemeris_note": "'none': point at the listed position (0.1 min RA, 1 arcmin Dec; the field is 1.5 deg); 'scout': JPL Scout ephemeris from site 474 where available",
    "snr": 3,
    "snr_note": "Target S/N per exposure for the NEOCP astrometry: requirements doc 'astrometry to r = 21 (S/N 3)'; exposures from the detector model (exptime.plan) within the 300 s cap and the trailing limit; S/N target accepted by Ryan Ridden, 2026-12-08",
-   "weight": 1.0
+   "weight": 1.0,
+   "time_limit_h": null,
+   "time_limit_start": null
   },
   "look": {
    "name": "Active small bodies (LOOK)",
@@ -82,7 +84,9 @@
    "visits_per_night": 1,
    "poll_s": 86400,
    "share": null,
-   "weight": 1.0
+   "weight": 1.0,
+   "time_limit_h": null,
+   "time_limit_start": null
   },
   "fink": {
    "name": "Cosmic Cataclysms (Fink / LSST alerts)",
@@ -108,7 +112,9 @@
    "snr": 10,
    "depth_mag": 20.0,
    "snr_note": "Target S/N per exposure on the alert's latest PSF magnitude (exptime.plan); alerts without a flux use depth_mag, the faint end of the extragalactic_lt20mag_candidate tag; count as before; S/N target accepted by Ryan Ridden, 2026-12-08",
-   "weight": 1.0
+   "weight": 1.0,
+   "time_limit_h": null,
+   "time_limit_start": null
   },
   "inbox": {
    "name": "Manual and external requests (inbox folder)",
@@ -118,7 +124,9 @@
    "too": true,
    "priority": 0,
    "share": null,
-   "weight": 1.0
+   "weight": 1.0,
+   "time_limit_h": null,
+   "time_limit_start": null
   },
   "lsst_shadow": {
    "name": "LSST shadow survey (deep-drilling fields)",
@@ -172,7 +180,9 @@
    "snr_note": "No target magnitude: the exposure reaches S/N 5 at depth_mag from the detector model, within the 300 s cap (MOA-R 300 s reaches 5 sigma at 22.2, MJO-TR-2026-04); S/N target accepted by Ryan Ridden, 2026-12-08",
    "weight": 1.0,
    "target_cadence_days": 1.0,
-   "target_cadence_note": "Ryan Ridden, 2026-12-08: the LSST shadow 'might require a nightly or similar cadence for some of the fields'; nightly for every DDF until set per field (request target_cadence_days overrides)."
+   "target_cadence_note": "Ryan Ridden, 2026-12-08: the LSST shadow 'might require a nightly or similar cadence for some of the fields'; nightly for every DDF until set per field (request target_cadence_days overrides).",
+   "time_limit_h": null,
+   "time_limit_start": null
   }
  },
  "dispatch": {
@@ -200,7 +210,8 @@
   "window_max": 3.0,
   "window_note": "Ryan Ridden, 2026-12-08: 'we also need to be able to work in observing window constraints i.e. target can only be observed tonight'. Requests carry windows (mjd or ISO UTC [start, end]) or nights (['YYYY-MM-DD']); outside them the target is not observable. Merit is multiplied by window_max / (1 + later nights the window reaches), at least 1: tonight-only = window_max.",
   "last_night_first": true,
-  "last_night_note": "Ryan Ridden, 2026-12-08: 'targets on their last night should be maximally weighted provided they are in clear sky'. A request whose observing window ends tonight is chosen ahead of every other request except targets of opportunity, whenever it is feasible (clear sky at its position now, observable, and fits before its window and the night end); among several, the highest merit. It does not interrupt a running block. false falls back to the window_max weight."
+  "last_night_note": "Ryan Ridden, 2026-12-08: 'targets on their last night should be maximally weighted provided they are in clear sky'. A request whose observing window ends tonight is chosen ahead of every other request except targets of opportunity, whenever it is feasible (clear sky at its position now, observable, and fits before its window and the night end); among several, the highest merit. It does not interrupt a running block. false falls back to the window_max weight.",
+  "time_limit_note": "Ryan Ridden, 2026-12-08: 'we need to track the amount of successful observing time each programme gets. In the future some programmes will have total time limits so no targets can be scheduled if time runs out'. Successful observing time is the open-shutter time of good exposures, kept per block in the observing record (otehiwai_po.history, kind 'block'; elapsed time with set-up and readouts is recorded beside it). A programme's time_limit_h (null: no limit) counts that time on all telescopes since time_limit_start (ISO UTC or mjd; null: the start of the record). A block is started only if its open-shutter time fits in what is left, so no target of the programme is scheduled once it runs out. Report: python -m otehiwai_po.history <record> [--since] [--until] [--telescope]."
  },
  "rain_standdown_s": 1800,
  "rain_standdown_source": "Minimum stand-down 30 min (Ryan Ridden, 2026-12-03), counted from when the site rain rate (the higher of nodes 1 and 2) returns to zero; the node rate stays positive 15 min after the last gauge tip, so 45 min after the last rain. False opens (rain within 2 min of opening, MOA's close time, rain at either node; 1 yr): 39/yr at 15 min after the last tip, 17 at 45, 8 at 90, 5 at 180, 2 at 300, 1 at 720-1440; mtjohn/upgrade_lead/weather/rain_standdown",

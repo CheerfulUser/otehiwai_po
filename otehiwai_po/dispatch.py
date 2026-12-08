@@ -49,9 +49,30 @@ class Dispatcher():
 		win = d.get('history_window_days',30.0)
 		self.hist_last = self.history.last_success(before=mjd0)
 		self.hist_used = self.history.open_s(mjd0 - win,mjd0)
+		self.limit_left = self.time_limits(mjd0)
 		self.last_key = {}
 		self._projecting = False
 		self.set_requests(requests)
+
+	def time_limits(self,mjd0):
+		"""
+		Allocation left at the start of the night (seconds) per programme with a total time limit: time_limit_h less
+		the successful observing time (good open-shutter seconds, all telescopes) charged since time_limit_start (mjd
+		or ISO UTC; the start of the record when not set).
+		"""
+		from .request import as_mjd
+		out = {}
+		for p, pc in self.cfg.get('programmes',{}).items():
+			if pc.get('time_limit_h') is not None:
+				a = pc.get('time_limit_start')
+				used = self.history.open_s(as_mjd(a) if a is not None else None,mjd0).get(p,0.0)
+				out[p] = pc['time_limit_h'] * 3600.0 - used
+		return out
+
+	def time_left(self):
+		"""Per request, the programme's allocation left now (seconds; inf without a limit)."""
+		return np.array([self.limit_left[r['programme']] - self.used.get(r['programme'],0.0) if r['programme'] in self.limit_left
+						 else np.inf for r in self.requests])
 
 	def night_windows(self,r):
 		"""A request limited to named nights ('nights': ['YYYY-MM-DD', ...]) gets those nights as windows."""
@@ -193,6 +214,7 @@ class Dispatcher():
 		fchange = np.array([self.tel.filter_time(self.filter,e[j][0]) for e, j in zip(self.exps,self.p)])
 		over = slew + fchange
 		feasible &= mjd + (over + self.dur) / DAY <= self.mjd1   # the whole block, with its set-up, ends by the end of the night
+		feasible &= self.open_s <= self.time_left()   # a programme with a time limit starts only blocks its allocation covers
 		eff = self.open_s / (self.dur + over)
 		left = (self.cs[:,-1] - self.cs[:,i]) * self.step_s
 		urg = np.clip(self.dur / np.maximum(left,self.step_s),0,1)
@@ -326,18 +348,25 @@ class Dispatcher():
 	def record(self,blk,end_mjd,n_done,status,n_good=None):
 		"""
 		Book a block: its good exposures (n_good, default all n_done) add to the request's progress; when every
-		exposure of the request is in, the visit counts. Open-shutter time is charged to the programme.
+		exposure of the request is in, the visit counts. The good exposures' open-shutter time is the programme's
+		successful observing time; the block goes into the observing record (not for projections).
 		"""
 		r = self.requests[blk['i']]
 		exps = blk['exposures'][:n_done]
-		self.used[r['programme']] = self.used.get(r['programme'],0) + sum(e[1] for e in exps)
 		got = n_done if n_good is None else n_good
+		good_s = sum(e[1] for e in exps) * (got / n_done if n_done else 0)
+		self.used[r['programme']] = self.used.get(r['programme'],0) + good_s
+		if not self._projecting:
+			self.history.add({'kind': 'block','mjd': float(end_mjd),'start_mjd': float(blk['start_mjd']),'telescope': self.tel.name,
+							  'programme': r['programme'],'key': target_key(r),'id': r['id'],'name': r['name'],'status': status,
+							  'n_exp': int(n_done),'n_good': int(got),'open_s': float(good_s),
+							  'elapsed_s': float((end_mjd - blk['start_mjd']) * DAY)})
 		self.progress[r['id']] = self.progress.get(r['id'],0) + got
 		if self.progress[r['id']] >= self.n_exp[blk['i']]:
 			self.done[r['id']] = self.done.get(r['id'],0) + 1
 			self.last[r['id']] = end_mjd
 			self.progress[r['id']] = 0
-			self.visit_done(r,end_mjd,sum(e[1] for e in exps) * (got / n_done if n_done else 0),got)
+			self.visit_done(r,end_mjd,got)
 		if blk.get('covers'):   # requests in the same field get the same exposures
 			ids = [q['id'] for q in self.requests]
 			for cid in blk['covers']:
@@ -349,22 +378,22 @@ class Dispatcher():
 					self.done[cid] = self.done.get(cid,0) + 1
 					self.last[cid] = end_mjd
 					self.progress[cid] = 0
-					self.visit_done(self.requests[j],end_mjd,0.0,got)   # open time is charged to the observed request
+					self.visit_done(self.requests[j],end_mjd,got)   # time is charged to the observed request
 		self.update_remaining()
 		self.pointing = (blk['alt'],blk['az'])
 		if exps:
 			self.filter = exps[-1][0]
 		self.log.append({'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
-						 'start_mjd': blk['start_mjd'],'end_mjd': end_mjd,'n_exp': n_done,'n_good': got,'open_s': sum(e[1] for e in exps),
+						 'start_mjd': blk['start_mjd'],'end_mjd': end_mjd,'n_exp': n_done,'n_good': got,'open_s': sum(e[1] for e in exps),'good_s': good_s,
 						 'status': status,'visits_done': self.done.get(r['id'],0)})
 
-	def visit_done(self,r,end_mjd,open_s,n_good):
+	def visit_done(self,r,end_mjd,n_good):
 		"""A successful visit: tonight's cadence state, and the history unless this is a projection."""
 		k = target_key(r)
 		self.last_key[k] = end_mjd
 		if not self._projecting:
-			self.history.add({'mjd': float(end_mjd),'programme': r['programme'],'key': k,'id': r['id'],'name': r['name'],
-							  'open_s': float(open_s),'n_good': int(n_good),'telescope': self.tel.name})
+			self.history.add({'kind': 'visit','mjd': float(end_mjd),'programme': r['programme'],'key': k,'id': r['id'],'name': r['name'],
+							  'n_good': int(n_good),'telescope': self.tel.name})
 
 	def project(self,mjd,current=None):
 		"""

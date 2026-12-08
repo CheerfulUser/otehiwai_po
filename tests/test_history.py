@@ -42,8 +42,8 @@ def test_never_observed_gets_cadence_max_and_no_target_is_neutral():
 
 def test_share_from_history_raises_the_underserved_programme():
 	c = cfg(look={'share': 0.5},fink={'share': 0.5})
-	h = History(records=[{'mjd': M0 - 2.0,'programme': 'look','key': 'look:x','open_s': 9000.0},
-						 {'mjd': M0 - 2.0,'programme': 'fink','key': 'fink:y','open_s': 1000.0}])
+	h = History(records=[{'kind': 'block','mjd': M0 - 2.0,'programme': 'look','key': 'look:x','open_s': 9000.0},
+						 {'kind': 'block','mjd': M0 - 2.0,'programme': 'fink','key': 'fink:y','open_s': 1000.0}])
 	d = Dispatcher(TEL,[req('L',60.0,-60.0,'look'),req('F',61.0,-60.0,'fink')],M0,M1,c,history=h)
 	share, _, _ = d.programme_weights(M0 + 0.2)
 	assert share[1] > 1.0 > share[0]
@@ -58,8 +58,8 @@ def test_completed_visit_is_logged_but_projection_is_not(tmp_path):
 	assert len(h.records) == 0
 	dec = d.decide(M0 + 0.1,Conditions())
 	d.record(dec,M0 + 0.11,len(dec['exposures']),'done')
-	assert len(h.records) == 1 and h.records[0]['key'] == target_key(d.requests[dec['i']])
-	assert len(History(str(tmp_path / 'visits.jsonl')).records) == 1   # persisted for the next night
+	assert [r['kind'] for r in h.records] == ['block','visit'] and h.records[1]['key'] == target_key(d.requests[dec['i']])
+	assert len(History(str(tmp_path / 'visits.jsonl')).records) == 2   # persisted for the next night
 
 
 def test_priority_is_a_weight_so_an_overdue_underserved_target_can_win():
@@ -69,9 +69,9 @@ def test_priority_is_a_weight_so_an_overdue_underserved_target_can_win():
 	s = req('S',60.0,-60.0,'lsst_shadow',priority=9)
 	f = req('F',61.0,-60.0,'fink',priority=1)
 	on_time = History(records=[{'mjd': M0 - 0.9,'programme': 'lsst_shadow','key': target_key(s),'open_s': 1000.0},
-							   {'mjd': M0 - 0.9,'programme': 'fink','key': 'fink:z','open_s': 1000.0}])
+							   {'kind': 'block','mjd': M0 - 0.9,'programme': 'fink','key': 'fink:z','open_s': 1000.0}])
 	assert Dispatcher(TEL,[s,f],M0,M1,c,history=on_time).decide(M0 + 0.2,Conditions())['name'] == 'F'
-	behind = History(records=[{'mjd': M0 - 2.0,'programme': 'fink','key': 'fink:z','open_s': 20000.0}])
+	behind = History(records=[{'kind': 'block','mjd': M0 - 2.0,'programme': 'fink','key': 'fink:z','open_s': 20000.0}])
 	assert Dispatcher(TEL,[s,f],M0,M1,c,history=behind).decide(M0 + 0.2,Conditions())['name'] == 'S'
 
 
@@ -116,3 +116,42 @@ def test_last_night_target_first_when_clear_else_merit():
 	# a target of opportunity still comes before the last-night target
 	n = req('N',62.0,-60.0,'neo',priority=0,too=True)
 	assert Dispatcher(TEL,[s,f,n],M0,M1).decide(M0 + 0.2,Conditions())['name'] == 'N'
+
+
+def test_ledger_counts_good_exposure_time_including_partial_visits():
+	h = History()
+	a = req('A',60.0,-60.0,'look')
+	d = Dispatcher(TEL,[a],M0,M1,history=h)
+	dec = d.decide(M0 + 0.1,Conditions())
+	n = len(dec['exposures'])
+	t = sum(e[1] for e in dec['exposures'])
+	d.record(dec,M0 + 0.11,n,'aborted',n_good=n - 1)   # one exposure lost to cloud: no visit, but the good time counts
+	assert [r['kind'] for r in h.records] == ['block']
+	u = h.time_used()['look']
+	assert np.isclose(u['open_s'],t * (n - 1) / n) and u['visits'] == 0 and u['good_exposures'] == n - 1
+	assert np.isclose(u['elapsed_s'],0.01 * 86400.0)
+	assert np.isclose(d.used['look'],u['open_s'])
+
+
+def test_time_limit_stops_a_programme_when_its_allocation_runs_out():
+	f = req('F',61.0,-60.0,'fink',priority=1)
+	look = req('L',85.0,-60.0,'look',priority=5)   # outside Fink's field
+	block_s = 3 * 60.0
+	spent = [{'kind': 'block','mjd': M0 - 3.0,'programme': 'fink','key': 'fink:x','open_s': 3600.0}]
+	# 1 h allocation since before the spent block: used up, so Fink is never chosen
+	c = cfg(fink={'time_limit_h': 1.0,'time_limit_start': M0 - 10.0})
+	d = Dispatcher(TEL,[f,look],M0,M1,c,history=History(records=spent))
+	assert d.decide(M0 + 0.2,Conditions())['name'] == 'L'
+	# a new allocation period starting after that block: Fink is chosen again
+	c = cfg(fink={'time_limit_h': 1.0,'time_limit_start': M0 - 1.0})
+	assert Dispatcher(TEL,[f,look],M0,M1,c,history=History(records=spent)).decide(M0 + 0.2,Conditions())['name'] == 'F'
+	# less left than one block's open-shutter time: not started
+	c = cfg(fink={'time_limit_h': (block_s - 1) / 3600.0})
+	assert Dispatcher(TEL,[f,look],M0,M1,c,history=History()).decide(M0 + 0.2,Conditions())['name'] == 'L'
+	# time used tonight counts against the limit
+	c = cfg(fink={'time_limit_h': (block_s + 1) / 3600.0})
+	d = Dispatcher(TEL,[f,req('F2',110.0,-60.0,'fink',priority=1),look],M0,M1,c,history=History())
+	dec = d.decide(M0 + 0.2,Conditions())
+	assert dec['programme'] == 'fink'
+	d.record(dec,M0 + 0.21,len(dec['exposures']),'done')
+	assert d.decide(M0 + 0.22,Conditions())['name'] == 'L'

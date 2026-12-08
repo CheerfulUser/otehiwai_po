@@ -15,6 +15,7 @@ from astropy.time import Time
 from .observatory import Telescope, load_config
 from .conditions import live_conditions, utc_seconds, last_exceeded_from_history, over_wind
 from .dispatch import Dispatcher, DAY
+from .history import History
 
 
 def standdowns(cfg):
@@ -31,12 +32,13 @@ def write_json(path,obj):
 
 
 class Runner():
-	def __init__(self,telescope,pool_path,viewer,out):
+	def __init__(self,telescope,pool_path,viewer,out,history=None):
 		self.tel = Telescope(telescope)
 		self.cfg = load_config('programmes.json')
 		self.pool_path, self.viewer, self.out = pool_path, viewer, out
 		os.makedirs(out,exist_ok=True)
 		self.state_path = os.path.join(out,f'state_{self.tel.name}.json')
+		self.history_path = history or os.path.join(out,'history.jsonl')   # observing record, shared by the telescopes
 		self.dsp = None
 		self.pool_mjd = None
 		self.date = None
@@ -68,7 +70,7 @@ class Runner():
 			return
 		m0, m1 = p['night_mjd']
 		if self.dsp is None or p['date'] != self.date:
-			self.dsp = Dispatcher(self.tel,p['requests'],m0,m1,self.cfg)
+			self.dsp = Dispatcher(self.tel,p['requests'],m0,m1,self.cfg,history=History(self.history_path))
 			self.restore(p['date'])
 		else:
 			self.dsp.set_requests(p['requests'])
@@ -169,9 +171,10 @@ def main():
 	ap.add_argument('--pool',required=True)
 	ap.add_argument('--viewer',required=True)
 	ap.add_argument('--out',required=True)
+	ap.add_argument('--history',help='observing record (JSON lines); default <out>/history.jsonl')
 	ap.add_argument('--every',type=float,default=0,help='seconds between decisions; 0 runs once')
 	a = ap.parse_args()
-	r = Runner(a.telescope,a.pool,a.viewer,a.out)
+	r = Runner(a.telescope,a.pool,a.viewer,a.out,a.history)
 	while True:
 		t = time.time()
 		o = r.step()
