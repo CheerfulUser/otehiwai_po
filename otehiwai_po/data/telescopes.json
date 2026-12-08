@@ -121,7 +121,11 @@
    "min_exptime_source": "Shortest science exposure in the MOA archive 2020-2026 (5 s, e.g. A3515 OrionNebula); 1 s darks exist",
    "standard_exptimes_s": [1, 2, 5, 10, 20, 30, 60, 120, 180, 300],
    "standard_exptimes_source": "Ryan Ridden 2026-12-09: exposure times standardised to limit the darks needed. Every planned exposure is rounded up to the next of these (down to the one below where the next would pass the longest exposure or the trailing limit). The set is among the most common dark times in the B&C (Octans) archive (300 669, 120 534, 60 450, 30 273, 10 271, 5 250, 180 218, 2 157, 20 123, 1 105 frames) and holds the MOA archive dark times (60, 120, 300 s); steps at most x2.5.",
-   "short_name": "MOA"
+   "short_name": "MOA",
+   "dome": {
+    "move_s": null,
+    "move_note": "Time for the dome to open or close: to set. Until then a move counts as done when the telescope's status file reports the shutter in the new state, or after one scheduler step without a status file."
+   }
   },
   "bc": {
    "name": "0.6 m Boller & Chivens with Octans (FLI, 2048 x 2048)",
@@ -252,6 +256,10 @@
     "level_source": "Target level: target_fraction of the range between the bias (986 ADU at 500 kHz, mjo_notes instruments/octans/2026-12-08_fli_gain_bias_from_archive_flats.md) and the 16-bit clip (65535 ADU), i.e. about 32,300 ADU above bias; provisional until the FLI linearity is measured (#29).",
     "records": null,
     "records_note": "Optional JSON of the master flats per filter ({filter: {'age_days', 'noise'}}) to put the oldest and noisiest first; none yet (Ryan Ridden 2026-12-09: 'skip making the records for now')."
+   },
+   "dome": {
+    "move_s": null,
+    "move_note": "Time for the dome to open or close: to set. Until then a move counts as done when the telescope's status file reports the shutter in the new state, or after one scheduler step without a status file."
    }
   }
  }

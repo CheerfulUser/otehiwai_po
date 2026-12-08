@@ -76,9 +76,10 @@ def test_finished_block_keeps_its_conditions_and_position(tmp_path):
 				   'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(view / 'weather_state.json','w'))
 		return r.step(t)
 	r = Runner('moa',str(tmp_path / 'pool_moa.json'),str(view),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'),work=str(tmp_path))
-	first = at(M0 + 0.1)
+	assert at(M0 + 0.1)['action'] == 'open_dome'   # the dome opens first, then the block starts
+	first = at(M0 + 0.1 + 30 / 86400)
 	assert first['action'] == 'start'
-	at(M0 + 0.1 + 60 / 86400)
+	at(M0 + 0.1 + 90 / 86400)
 	done = at(M0 + 0.1 + 0.05)   # well after the block's end: booked as done
 	e = done['tonight'][-1]
 	assert e['status'] == 'done' and e['ra_deg'] == 60.0 and e['dec_deg'] == -60.0 and e['reason'] is None
@@ -101,10 +102,12 @@ def test_darks_queue_once_the_science_queue_clears(tmp_path):
 		json.dump({'updated_utc': datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'wind_speed_kmh': wind,'wind_gust_kmh': wind + 3,
 				   'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(view / 'weather_state.json','w'))
 		return r.step(t)
-	first = at(M0 + 0.1)
+	assert at(M0 + 0.1)['action'] == 'open_dome'
+	first = at(M0 + 0.1 + 30 / 86400)
 	assert first['action'] == 'start' and first['calibration']['status'] == 'none'   # nothing completed yet: no darks
-	cleared = at(M0 + 0.15,wind=80)   # the one block completed, the queue empty: darks, even in a gale (dome closed)
-	assert cleared['tonight'][-1]['status'] == 'done' and not cleared['queue']
+	closing = at(M0 + 0.15,wind=80)   # the one block completed, the queue empty, a gale: close the dome, then darks
+	assert closing['action'] == 'close_dome' and closing['tonight'][-1]['status'] == 'done' and not closing['queue']
+	cleared = at(M0 + 0.15 + 30 / 86400,wind=80)
 	c = cleared['calibration']
 	assert cleared['action'] == 'calibrate' and c['active'] == 'calibration:darks-60s'
 	assert [(x['exptime'],x['count'],x['done'],x['status']) for x in c['sets']] == [(60.0,10,0,'pending')]

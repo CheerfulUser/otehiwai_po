@@ -38,7 +38,7 @@ class Dispatcher():
 		self.max_ext = d.get('max_extinction_mag')
 		self.clear = 1 - 10 ** (-0.4 * self.max_ext) if self.max_ext is not None else self.cfg.get('clear_opacity',0.3)
 		self.grid = NightGrid(self.tel,mjd0,mjd1,self.step_s)
-		self.mjd1 = mjd1
+		self.mjd0, self.mjd1 = mjd0, mjd1
 		self.done = {}
 		self.progress = {}
 		self.last = {}

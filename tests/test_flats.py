@@ -57,15 +57,51 @@ def test_flats_then_darks_on_the_bc(tmp_path):
 		json.dump({'updated_utc': datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'wind_speed_kmh': 5,'wind_gust_kmh': 8,
 				   'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(view / 'weather_state.json','w'))
 		return r.step(t)
-	assert at(M0 + 0.1)['action'] == 'start'
-	cleared = at(M0 + 0.15)   # science done well before dawn: wait for the flats, darks after them
+	assert at(M0 + 0.1)['action'] == 'open_dome'
+	assert at(M0 + 0.1 + 30 / 86400)['action'] == 'start'
+	cleared = at(M0 + 0.15)   # science done well before dawn: wait for the flats (dome kept open), darks after them
 	assert cleared['action'] == 'idle' and 'sky flats from' in cleared['reason'] and cleared['flats']['status'] == 'waiting'
 	dawn = at(r.dsp.mjd1 + 60 / 86400)
 	f = dawn['flats']
-	assert dawn['action'] == 'flats' and f['active'] == 'calibration:flats-r' and f['pointing']['alt_deg'] == 70.0
+	assert dawn['action'] == 'flats' and f['active'] == 'calibration:flats-dawn-r' and f['pointing']['alt_deg'] == 70.0
 	assert 30000 < f['target_adu'] < 33000
 	for k in range(10):
-		write_result(str(tmp_path / 'obs'),'bc','calibration:flats-r',k + 1,'good',filter='r',exptime_s=[5,5,5,10,10,10,10,20,20,20][k],date='2026-11-30')
-	after = at(r.dsp.mjd1 + 300 / 86400)
-	assert after['flats']['status'] == 'done' and after['action'] == 'calibrate'
+		write_result(str(tmp_path / 'obs'),'bc','calibration:flats-dawn-r',k + 1,'good',filter='r',exptime_s=[5,5,5,10,10,10,10,20,20,20][k],date='2026-11-30')
+	closing = at(r.dsp.mjd1 + 300 / 86400)
+	assert closing['flats']['status'] == 'done' and closing['action'] == 'close_dome'   # the dome closes before the darks
+	after = at(r.dsp.mjd1 + 330 / 86400)
+	assert after['action'] == 'calibrate'
 	assert [x['exptime'] for x in after['calibration']['sets']] == [5.0,10.0,20.0,60.0]   # the flats' standard times and the science's
+
+
+def test_dome_opens_for_dusk_flats_and_follows_the_weather(tmp_path):
+	from datetime import datetime, timezone
+	from astropy.time import Time
+	from otehiwai_po.run import Runner
+	req = make_request('look','A',[{'filter': 'r','exptime': 60,'count': 30}],5,ra=60.0,dec=-60.0)
+	json.dump({'telescope': 'bc','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [req],'errors': {}},open(tmp_path / 'pool_bc.json','w'))
+	view = tmp_path / 'view'
+	view.mkdir()
+	r = Runner('bc',str(tmp_path / 'pool_bc.json'),str(view),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'),work=str(tmp_path))
+
+	def at(mjd,wind=5):
+		t = Time(mjd,format='mjd').unix
+		json.dump({'updated_utc': datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'wind_speed_kmh': wind,'wind_gust_kmh': wind + 3,
+				   'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(view / 'weather_state.json','w'))
+		return r.step(t)
+	r.load()
+	sunset = r.sunset()
+	before = at(sunset - 10 / 1440)
+	assert before['action'] == 'idle' and 'dusk sky flats from sunset' in before['reason'] and before['dome']['state'] == 'closed'
+	assert at(sunset + 2 / 1440)['action'] == 'open_dome'   # open for the dusk flats
+	dusk = at(sunset + 2.5 / 1440)
+	assert dusk['action'] == 'flats' and dusk['flats']['phase'] == 'dusk' and dusk['flats']['active'] == 'calibration:flats-dusk-r'
+	# the night: observing, then a gale closes the dome; it opens again once the wind stand-down is over
+	t = M0 + 0.05
+	assert at(t)['action'] == 'start'   # the dome is already open from the flats
+	gale = at(t + 1 / 1440,wind=80)
+	assert gale['action'] == 'close_dome' and gale['tonight'][-1]['status'] == 'aborted'
+	assert at(t + 1.5 / 1440,wind=80)['action'] == 'close'
+	assert at(t + 5 / 1440)['action'] == 'close'   # wind stand-down: still closed
+	assert at(t + 12 / 1440)['action'] == 'open_dome'
+	assert at(t + 12.5 / 1440)['action'] == 'start'
