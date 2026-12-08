@@ -415,6 +415,26 @@ class Runner():
 					'then': a,'then_reason': dec.get('reason') or dec.get('reasons')}
 		return dec
 
+	def dome_plan(self,mjd,cond,queue,flats,calib):
+		"""
+		The dome moves ahead, for the queue: an opening while the dome is (or is going) closed and science or flats are to
+		come (at the start of the night, or when observing begins again after the weather), and a closing while it is open
+		and darks are waiting. [{'to', 'why', 'at_utc'}] in order.
+		"""
+		after = self.dome['moving']['to'] if self.dome.get('moving') else self.dome['state']
+		fl = flats if flats and flats['status'] in ('waiting','running') else None
+		out = []
+		if after == 'closed' and (queue or fl or self.current):
+			first = queue[0]['start_mjd'] if queue else None
+			at = min(x for x in (first,fl and Time(fl['start_utc']).mjd) if x is not None) if (first or fl) else mjd
+			why = 'for the dusk flats' if fl and fl['phase'] == 'dusk' and (not first or Time(fl['start_utc']).mjd <= first) else \
+				  'observing begins again' + (' once the weather clears' if not cond.open else '') if self.dsp.log or mjd > self.dsp.mjd0 else 'observing begins'
+			out.append({'to': 'open','why': why,'at_utc': iso(max(at,mjd))})
+		if (after == 'open' or out) and calib and any(x['status'] != 'done' for x in calib['sets']):
+			ends = [q['end_mjd'] for q in queue] + ([Time(fl['end_utc']).mjd] if fl else [])
+			out.append({'to': 'closed','why': 'before the darks','at_utc': iso(max(ends + [mjd]))})
+		return out
+
 	def flat_plan_view(self,mjd,queue=()):
 		"""Tonight's sky flat plan for the page while science is still under way (no decisions taken from it)."""
 		keep = json.loads(json.dumps(self.flats))
@@ -624,6 +644,7 @@ class Runner():
 		if dec['action'] == 'idle' and calib['status'] == 'done' and not queue and self.current is None:
 			dec = {'action': 'idle','reason': 'science queue cleared; darks done'}
 		dec = self.dome_step(mjd,cond,dec,queue,flats)
+		dome_plan = self.dome_plan(mjd,cond,queue,flats,calib)
 		ids = {r['id']: i for i, r in enumerate(d.requests)}
 		block = None
 		if self.current is not None:
@@ -642,7 +663,7 @@ class Runner():
 							  jumped_utc=self.jumped.get(q['id']))
 						 for q in queue if q['id'] in ids],
 			   'tonight': d.log,'used_s': d.used,'exposure_results': self.exp_log[-200:],'results_file': self.results_path(),'night': self.date,'pool_built_utc': iso(self.pool_mjd),
-			   'targets': self.target_index(mjd),'calibration': calib,'flats': flats,'dome': self.dome,
+			   'targets': self.target_index(mjd),'calibration': calib,'flats': flats,'dome': self.dome,'dome_plan': dome_plan,
 			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
 							  if self.tel.name in v.get('telescopes',[])}}
 		os.makedirs(os.path.join(self.out,self.tel.name),exist_ok=True)

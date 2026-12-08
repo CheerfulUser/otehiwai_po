@@ -102,6 +102,8 @@ def test_dome_opens_for_dusk_flats_and_follows_the_weather(tmp_path):
 	gale = at(t + 1 / 1440,wind=80)
 	assert gale['action'] == 'close_dome' and gale['tonight'][-1]['status'] == 'aborted'
 	assert at(t + 1.5 / 1440,wind=80)['action'] == 'close'
-	assert at(t + 5 / 1440)['action'] == 'close'   # wind stand-down: still closed
+	held = at(t + 5 / 1440)
+	assert held['action'] == 'close'   # wind stand-down: still closed, with the opening ahead in the plan
+	assert held['dome_plan'][0]['to'] == 'open' and held['dome_plan'][0]['why'] == 'observing begins again once the weather clears'
 	assert at(t + 12 / 1440)['action'] == 'open_dome'
 	assert at(t + 12.5 / 1440)['action'] == 'start'
