@@ -38,7 +38,7 @@ The folder belongs to group physastr and is group-writable. Copies in `schedules
 6. **Results.** After each exposure, the observing computer appends its result to `observations/<telescope>/<date>_<telescope>_obs.json`. The format is below.
 7. **The scheduler reads the results** every 30 s, directly from this folder. Good exposures count toward the visit and toward the programme's time; only good exposures are charged. Bad exposures are queued again. The block ends when every exposure has been reported, when one reports `aborted`, or 10 min after its planned end.
 8. **Sync to the site**, every minute (`sync_observatory.sh`). `observatory/observations/` is copied to `whetu:/home/users/rri38/html/mjo_monitor/observations/`. The schedule page lists the results of the running block.
-9. **Live status**, throughout. The telescope overwrites its status file with its position and state as often as it likes; every few seconds is ideal. `sync_observatory.sh` copies `observatory/status/` to the site's `status/` every 5 s, and the site monitor draws the telescope's beam from it.
+9. **Live status**, throughout. The telescope overwrites its status file with its position and state as often as it likes; every few seconds is ideal. `sync_observatory.sh` copies `observatory/status/` to the site's `status/` every 5 s, and the site monitor draws the telescope's beam from it; the schedule page marks the telescope's position on the all-sky view with a white × while the status is under 2 min old.
    - Older than 2 min: shown as stale.
    - Older than 1 h: not drawn.
    - A telescope with its own feed in the site's `telescope_state.json` uses that instead.
