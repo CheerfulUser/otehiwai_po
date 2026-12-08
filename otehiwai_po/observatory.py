@@ -83,13 +83,24 @@ class Telescope():
 		from .exptime import snr
 		return float(snr(mag,exptime_s,band,self.detector,**conditions))
 
-	def max_exptime(self,rate_arcsec_min):
+	def max_trail(self,band=None):
 		"""
-		Longest exposure (s) before a target moving at rate ("/min) trails more than max_trail_arcsec.
+		The trail (arcsec) a moving target may make in one exposure: max_trail_fwhm times the band's FWHM in the
+		detector model (Ryan Ridden 2026-12-09: 'trailing less than 2fwhm is fine'), the sharpest band without one;
+		max_trail_arcsec where the telescope has no FWHM model.
+		"""
+		f = self.config.get('max_trail_fwhm')
+		bands = (self.detector or {}).get('bands',{})
+		fw = [b['fwhm_arcsec'] for k, b in bands.items() if b.get('fwhm_arcsec') and (band is None or k == band)]
+		return f * min(fw) if f and fw else self.max_trail_arcsec
+
+	def max_exptime(self,rate_arcsec_min,band=None):
+		"""
+		Longest exposure (s) before a target moving at rate ("/min) trails more than max_trail(band).
 		"""
 		r = np.asarray(rate_arcsec_min,dtype=float)
 		with np.errstate(divide='ignore'):
-			return np.where(r > 0,60.0 * self.max_trail_arcsec / r,np.inf)
+			return np.where(r > 0,60.0 * self.max_trail(band) / r,np.inf)
 
 
 def cross_slit(moon_alt,moon_az,az):

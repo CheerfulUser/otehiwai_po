@@ -1,4 +1,5 @@
 import json
+import numpy as np
 from otehiwai_po.observatory import Telescope, night_bounds
 from otehiwai_po.request import make_request
 from otehiwai_po.dispatch import Dispatcher
@@ -115,3 +116,24 @@ def test_darks_queue_once_the_science_queue_clears(tmp_path):
 		write_result(str(tmp_path / 'obs'),'moa','calibration:darks-60s',k + 1,'good',filter='dark',exptime_s=60,date='2026-11-30')
 	after = at(M0 + 0.15 + 60 / 86400)
 	assert after['calibration']['status'] == 'done' and after['action'] == 'close'   # darks done; the gale's wind stand-down holds it closed
+
+
+def test_moving_targets_tracks_in_the_schedule(tmp_path):
+	from datetime import datetime, timezone
+	from astropy.time import Time
+	from otehiwai_po.run import Runner
+	m = list(M0 + np.arange(0,0.32,10 / 1440))
+	track = {'mjd': m,'ra': [60.0 + 0.01 * k for k in range(len(m))],'dec': [-60.0] * len(m)}
+	req = make_request('neo','N1',[{'filter': 'R','exptime': 30,'count': 2}],0,track=track,too=True)
+	fixed = make_request('look','A',[{'filter': 'R','exptime': 60,'count': 1}],5,ra=70.0,dec=-60.0)
+	json.dump({'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [req,fixed],'errors': {}},open(tmp_path / 'pool_moa.json','w'))
+	view = tmp_path / 'view'
+	view.mkdir()
+	r = Runner('moa',str(tmp_path / 'pool_moa.json'),str(view),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'),work=str(tmp_path))
+	t = Time(M0 + 0.1,format='mjd').unix
+	json.dump({'updated_utc': datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'wind_speed_kmh': 5,'wind_gust_kmh': 8,
+			   'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(view / 'weather_state.json','w'))
+	out = r.step(t)
+	tr = out['tracks'].get('neo:N1')
+	assert tr and tr['mjd'][0] <= M0 + 0.1 <= tr['mjd'][-1] + 1e-6 and 'look:A' not in out['tracks']   # fixed targets need none
+	assert all(b - a > 15 / 1440 for a, b in zip(tr['mjd'][:-2],tr['mjd'][1:-1]))   # thinned to about 20 min

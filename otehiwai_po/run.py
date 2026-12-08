@@ -435,6 +435,26 @@ class Runner():
 			out.append({'to': 'closed','why': 'before the darks','at_utc': iso(max(ends + [mjd]))})
 		return out
 
+	def tracks(self,mjd,ids,step_min=20.0):
+		"""
+		The ephemeris tracks of the moving targets among ids (the block under way and the queue), from now to the end of
+		the night at about step_min, so the page shows where each is at any moment: {id: {'mjd', 'ra', 'dec'}}.
+		"""
+		d = self.dsp
+		by = {r['id']: r for r in d.requests}
+		out = {}
+		for k in dict.fromkeys(ids):
+			tr = (by.get(k) or {}).get('track')
+			if not tr or len(tr.get('mjd',[])) < 2:
+				continue
+			m = np.asarray(tr['mjd'],float)
+			lo, hi = max(int(np.searchsorted(m,mjd)) - 1,0), min(int(np.searchsorted(m,d.mjd1)) + 1,len(m) - 1)
+			stride = max(1,int(round(step_min / max(np.median(np.diff(m)) * 1440,1e-6))))
+			idx = sorted(set(list(range(lo,hi + 1,stride)) + [hi]))
+			out[k] = {'mjd': [round(float(m[i]),6) for i in idx],'ra': [round(float(tr['ra'][i]),6) for i in idx],
+					  'dec': [round(float(tr['dec'][i]),6) for i in idx]}
+		return out
+
 	def flat_plan_view(self,mjd,queue=()):
 		"""Tonight's sky flat plan for the page while science is still under way (no decisions taken from it)."""
 		keep = json.loads(json.dumps(self.flats))
@@ -533,8 +553,10 @@ class Runner():
 		rate = r.get('rate') or (np.hypot(out['rate_ra_arcsec_min'],out['rate_dec_arcsec_min']) if 'rate_ra_arcsec_min' in out else None)
 		if rate:   # how to track it: non-sidereally where the telescope can and the exposures would trail, else sidereally within the trailing limit
 			nonsid = bool((r.get('meta') or {}).get('needs_nonsidereal'))
+			longest = max((float(e['exptime']) for e in r['exposures']),default=0.0)
 			out['tracking'] = {'mode': 'non-sidereal' if nonsid else 'sidereal','rate_arcsec_min': float(rate),
-							   'max_trail_arcsec': self.tel.max_trail_arcsec,'trail_limit_s': None if nonsid else float(self.tel.max_exptime(rate))}
+							   'max_trail_arcsec': self.tel.max_trail(),'trail_limit_s': None if nonsid else float(self.tel.max_exptime(rate)),
+							   'longest_exposure_s': longest,'trail_arcsec': None if nonsid else float(rate) * longest / 60}
 		j = min(max(d.grid.index(mjd),0),len(d.grid.mjd) - 1)
 		alt, az = float(d.alt[i,j]), float(d.az[i,j])
 		out.update(alt_deg=alt,az_deg=az,airmass=float(d.airmass[i,j]) if alt > 0 else None,
@@ -676,6 +698,7 @@ class Runner():
 		with open(log,'a') as f:
 			f.write(json.dumps({k: out[k] for k in ('utc','action','reason')} | {'block': self.current and self.current['id']}) + '\n')
 		out['closures'] = closures(log)   # tonight's weather closures, for the page's night timeline
+		out['tracks'] = self.tracks(mjd,([self.current['id']] if self.current else []) + [q['id'] for q in queue])
 		write_json(os.path.join(self.out,self.tel.name,f'{self.date}_{self.tel.name}_schedule.json'),out)
 		self.save()
 		return out

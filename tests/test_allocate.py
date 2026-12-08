@@ -90,9 +90,21 @@ def test_moving_target_exposures_within_the_trailing_limit():
 	from otehiwai_po.sources.neo import track_rate
 	m = np.arange(5) * 10 / 1440   # a track moving 51.3"/min in Dec (C46XY11 on 2026-12-08)
 	assert abs(track_rate({'mjd': list(61382.4 + m),'ra': [338.88] * 5,'dec': list(-13.6 - 51.3 / 3600 * np.arange(5) * 10)},61382.41) - 51.3) < 0.01
-	t = Telescope('bc')
-	assert t.nonsidereal_tracking is False
-	e = exposures(t,['r'],20.6,5,count=3,rate=51.3)[0]
-	assert e['exptime'] <= 60 * t.max_trail_arcsec / 51.3 and e['limit'] == 'trail'   # 2 s: under 2" of trail, not the 294 s taken
+	assert Telescope('bc').nonsidereal_tracking is True    # the B&C tracks moving targets
+	t = Telescope('moa')
+	assert t.nonsidereal_tracking is False                 # MOA: to be tested; sidereal with the trailing cap
+	assert abs(t.max_trail('R') - 2 * t.detector['bands']['R']['fwhm_arcsec']) < 1e-9   # 2 FWHM
+	assert exposures(t,['R'],20.6,5,count=3,rate=9.4)[0]['limit'] is None   # 6M62221's 9.4"/min: 20 s trails under 2 FWHM
+	e = exposures(t,['R'],20.6,5,count=3,rate=30.0)[0]   # faster: capped to keep the trail under 2 FWHM
+	assert e['exptime'] <= 60 * t.max_trail('R') / 30.0 and e['limit'] == 'trail'
+	assert exposures(t,['R'],20.6,5,count=3,rate=51.3)[0]['limit'] == 'min'   # too fast for MOA's 5 s shortest exposure: it trails anyway
 	t.nonsidereal_tracking = True
-	assert exposures(t,['r'],20.6,5,count=3,rate=51.3)[0]['exptime'] > 60   # tracking the object: no trailing cap
+	assert exposures(t,['R'],20.6,5,count=3,rate=51.3)[0]['exptime'] == exposures(t,['R'],20.6,5,count=3)[0]['exptime']   # tracking it: no trailing cap
+
+
+def test_horizons_command_for_look_names():
+	from otehiwai_po.sources.look import horizons_command
+	assert horizons_command('6993') == '6993;'
+	assert horizons_command('C/2024 T5') == 'DES=C/2024 T5;CAP;NOFRAG;'
+	assert horizons_command('29P') == 'DES=29P;CAP;NOFRAG;'
+	assert horizons_command('2026 AB1') == 'DES=2026 AB1;'

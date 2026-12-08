@@ -130,7 +130,9 @@
     "move_note": "Time for the dome to open or close: to set. Until then a move counts as done when the telescope's status file reports the shutter in the new state, or after one scheduler step without a status file."
    },
    "nonsidereal_tracking": false,
-   "nonsidereal_note": "Ryan Ridden 2026-12-09: 'the scheduler either needs to clearly state non sidereal tracking, or limit exposure times to below trailing'. Not confirmed for this telescope, so moving targets are planned for sidereal tracking: each exposure is capped at the trailing limit (max_trail_arcsec at the target's rate). Set true once non-sidereal tracking works; the schedule then states the rates to track at and lifts the cap."
+   "nonsidereal_note": "Ryan Ridden 2026-12-09: 'we need to test moa' (non-sidereal tracking). Until tested, moving targets on MOA are planned for sidereal tracking: each exposure capped at the trailing limit (max_trail_arcsec at the target's rate).",
+   "max_trail_fwhm": 2.0,
+   "max_trail_fwhm_source": "Ryan Ridden 2026-12-09: 'trailing less than 2fwhm is fine'. A moving target may trail up to this many FWHM (the detector model's FWHM in the band) in one exposure; max_trail_arcsec only where there is no FWHM model."
   },
   "bc": {
    "name": "0.6 m Boller & Chivens with Octans (FLI, 2048 x 2048)",
@@ -266,8 +268,10 @@
     "move_s": null,
     "move_note": "Time for the dome to open or close: to set. Until then a move counts as done when the telescope's status file reports the shutter in the new state, or after one scheduler step without a status file."
    },
-   "nonsidereal_tracking": false,
-   "nonsidereal_note": "Ryan Ridden 2026-12-09: 'the scheduler either needs to clearly state non sidereal tracking, or limit exposure times to below trailing'. Not confirmed for this telescope, so moving targets are planned for sidereal tracking: each exposure is capped at the trailing limit (max_trail_arcsec at the target's rate). Set true once non-sidereal tracking works; the schedule then states the rates to track at and lifts the cap."
+   "nonsidereal_tracking": true,
+   "nonsidereal_note": "Ryan Ridden 2026-12-09: 'bc can track non-sidreal'. Moving targets on the B&C are tracked at their rates: no trailing cap on the exposures, and the schedule states the RA and Dec rates to track at.",
+   "max_trail_fwhm": 2.0,
+   "max_trail_fwhm_source": "Ryan Ridden 2026-12-09: 'trailing less than 2fwhm is fine'. A moving target may trail up to this many FWHM (the detector model's FWHM in the band) in one exposure; max_trail_arcsec only where there is no FWHM model."
   }
  }
 }

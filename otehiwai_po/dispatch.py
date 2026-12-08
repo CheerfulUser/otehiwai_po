@@ -129,7 +129,7 @@ class Dispatcher():
 		self._cloud_cache = {}
 		# longest single exposure each request may take: the telescope's limit and, for a moving target, its trailing limit
 		cap = self.tel.max_exptime_s if self.tel.max_exptime_s is not None else np.inf
-		self.exp_cap = np.array([min(cap,float(self.tel.max_exptime(r['rate']))) if r.get('rate') and self.tel.max_trail_arcsec else cap
+		self.exp_cap = np.array([min(cap,float(self.tel.max_exptime(r['rate']))) if r.get('rate') and not self.tel.nonsidereal_tracking else cap
 								 for r in reqs],dtype=float)
 		self.n_exp = np.array([len(e) for e in self.exps])
 		self.prio = np.array([r['priority'] for r in reqs])

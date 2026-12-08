@@ -36,7 +36,7 @@ def build(telescope,date,cache_dir,inbox_dir=None,now_mjd=None,programmes=None):
 	now_mjd = now_mjd or Time.now().mjd
 	progs = {k: v for k, v in cfg['programmes'].items() if tel.name in v.get('telescopes',[]) and v.get('scheduled',True)}
 	reqs, errors = [], {}
-	steps = {'look': lambda c: look.requests(tel,c,cache_dir),
+	steps = {'look': lambda c: look.requests(tel,c,cache_dir,night_mjd0=m0,night_mjd1=m1),
 			 'neo': lambda c: neo.requests(tel,c,cache_dir,m0,m1,now_mjd),
 			 'fink': lambda c: (fink.poll(c,cache_dir,now_mjd), fink.requests(tel,c,cache_dir,m0,m1))[1],
 			 'inbox': lambda c: inbox.requests(inbox_dir,now_mjd),

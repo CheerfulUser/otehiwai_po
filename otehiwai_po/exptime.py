@@ -101,7 +101,7 @@ def plan(telescope,band,magnitude,snr_target,rate=None,depth_mag=None,airmass=1.
 	if telescope.max_exptime_s is not None and want > telescope.max_exptime_s:
 		want, limit = float(telescope.max_exptime_s), 'max'
 	if rate is not None and rate > 0 and not getattr(telescope,'nonsidereal_tracking',False):   # sidereal: cap at the trailing limit
-		trail = float(telescope.max_exptime(rate))
+		trail = float(telescope.max_exptime(rate,band))
 		hi = trail if hi is None else min(hi,trail)
 		if want > trail:
 			want, limit = trail, 'trail'
