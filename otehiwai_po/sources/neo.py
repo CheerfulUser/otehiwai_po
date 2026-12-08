@@ -7,8 +7,10 @@ ephemeris 'scout'. Exposures from the detector model at the programme's target S
 within the telescope's exposure limits, filling block_s; flagged as needing tracking at the object's rate, which the
 list does not give.
 Position uncertainty (uncertainty 'scout'): JPL Scout's plane-of-sky 1-sigma uncertainty of each object, now and one day
-ahead, interpolated to the end of the night; the object is offered to a telescope only if its 3-sigma error region falls
-within the detector with the telescope's field margin to spare (3 sigma <= half the side of the field - field_margin_deg,
+ahead, interpolated to the time a block started now would end and the next rebuild of the pool (now + block_s +
+unc_lookahead_s); the object is offered to a telescope only if its 3-sigma error region then falls within the detector
+with the telescope's field margin to spare. As the uncertainty grows, the next rebuild takes the object off a telescope
+it no longer fits (the B&C), so allocation moves it to the other (MOA), and drops it when it fits neither (3 sigma <= half the side of the field - field_margin_deg,
 the field taken as a square of fov_deg2). Objects Scout does not list go only to the telescopes in unknown_unc_telescopes.
 Each fetch of the list is kept (cache_dir/neocp_history/<UTC>.json) as a record for replays.
 """
@@ -142,7 +144,8 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None,rows=Non
 				if telescope.name not in cfg.get('unknown_unc_telescopes',[]):
 					continue
 			else:
-				unc3 = 3 * unc_at(u,night_mjd1)
+				when = max(now_mjd or night_mjd0,night_mjd0) + (cfg['block_s'] + cfg.get('unc_lookahead_s',300)) / 86400.0
+				unc3 = 3 * unc_at(u,when)
 				if not fits_detector(telescope,unc3):
 					continue
 		track = None
@@ -153,7 +156,7 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None,rows=Non
 		created = o['updated_mjd'] if o['updated_mjd'] is not None else None
 		out.append(make_request('neo',o['name'],exps,cfg['priority'],
 								too=cfg['too'],magnitude=o['V'],created=created,windows=[[t0,night_mjd1]],source='MPC NEOCP',
-								meta={k: o[k] for k in ('score','not_seen','nobs','arc','H','updated')} | {'needs_nonsidereal': True,'unc3_arcmin_night_end': unc3},**pos))
+								meta={k: o[k] for k in ('score','not_seen','nobs','arc','H','updated')} | {'needs_nonsidereal': True,'unc3_arcmin': unc3},**pos))
 	return out
 
 

@@ -19,7 +19,7 @@ The folder belongs to group physastr and is group-writable. Copies in `schedules
 1. **Requests**, every 5 min (cron on whetu: `mjo_feeds/run_scheduler.sh pool moa,bc`; code `otehiwai_po.pool`).
    - The programme sources are read: LOOK comet list, MPC NEOCP, Fink/LSST alerts, LSST shadow deep-drilling fields, and manual requests.
    - Each target gets exposures in each telescope's filters (MOA R; B&C g, r, i). Times come from the measured detector models, to reach the programme's target S/N.
-   - **NEOCP position uncertainty:** an object is offered to a telescope only if its 3σ error region at the end of the night (from JPL Scout) falls within the detector with the field margin to spare. That is 41′ on MOA and 11′ on the B&C. Objects Scout does not list go to MOA only.
+   - **NEOCP position uncertainty:** an object is offered to a telescope only if its 3σ error region (from JPL Scout), when a block started now would end, falls within the detector with the field margin to spare. That is 41′ on MOA and 11′ on the B&C. As the uncertainty grows, the object moves from the B&C to MOA at the next 5-minute rebuild, and is dropped when it outgrows MOA. Objects Scout does not list go to MOA only.
    - **Allocation:** each target goes to one telescope only. The B&C takes it when it reaches the S/N in every band; anything fainter goes to MOA.
    - Output: `scheduler/live/pool_<telescope>.json`.
 2. **Live conditions**, which run all the time:

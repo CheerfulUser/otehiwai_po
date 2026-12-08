@@ -52,7 +52,8 @@
    "unknown_unc_telescopes": [
     "moa"
    ],
-   "uncertainty_note": "Ryan Ridden, 2026-12-08: 'the 3sig error region should fall within the detector with some margin'. JPL Scout's 1-sigma plane-of-sky uncertainty, interpolated to the end of the night: an object is offered to a telescope only if 3 sigma <= half the side of its field (square of fov_deg2) - field_margin_deg (MOA 41.3 arcmin, B&C 11.3 arcmin). Objects without a Scout uncertainty go to unknown_unc_telescopes only (MOA, the widest field). Replaces the unused max_unc_fov_fraction placeholder."
+   "uncertainty_note": "Ryan Ridden, 2026-12-08: 'the 3sig error region should fall within the detector with some margin', then 'if uncertainty grows past the bc range move it to moa'. JPL Scout's 1-sigma plane-of-sky uncertainty, interpolated to the time a block started now would end and the next pool rebuild (now + block_s + unc_lookahead_s, the pool's 5-min cron interval): an object is offered to a telescope only if 3 sigma <= half the side of its field (square of fov_deg2) - field_margin_deg (MOA 41.3 arcmin, B&C 11.3 arcmin), so it moves from the B&C to MOA at the first rebuild after it outgrows the B&C, and is dropped when it outgrows MOA. Objects without a Scout uncertainty go to unknown_unc_telescopes only (MOA).",
+   "unc_lookahead_s": 300
   },
   "look": {
    "name": "Active small bodies (LOOK)",
