@@ -23,6 +23,7 @@ from .links import links
 from .request import positions
 from .observatory import separation
 import numpy as np
+from datetime import datetime, timezone
 
 
 def standdowns(cfg):
@@ -123,6 +124,7 @@ class Runner():
 		self.prev_order = None   # request ids of the previous step's block and queue, in order
 		self.jumped = {}         # alert or target-of-opportunity request id -> when it jumped the queue
 		self.calib = None        # tonight's darks: {'spent_s': {set id: s calibrating on it}, 'active', 'last_mjd'}
+		self.flats = None        # tonight's sky flats once decided: {'status': 'skipped'|'done', 'why'}
 
 	def update_last(self,now_s):
 		"""
@@ -172,6 +174,7 @@ class Runner():
 		self.cur_results, self.exp_log = s.get('cur_results',[]), s.get('exp_log',[])
 		self.cur_samples = s.get('cur_samples',[])
 		self.calib = s.get('calib')
+		self.flats = s.get('flats')
 		self.seen_results = set(s.get('seen_results',[]))
 		d.update_remaining()
 		d.pointing, d.filter = tuple(s['pointing']), s['filter']
@@ -187,7 +190,7 @@ class Runner():
 		d = self.dsp
 		write_json(self.state_path,{'date': self.date,'done': d.done,'progress': d.progress,'last': d.last,'used': d.used,'log': d.log,
 									'pointing': list(d.pointing),'filter': d.filter,'current': self.current,
-									'last_exceeded': self.last,'cur_results': self.cur_results,'cur_samples': self.cur_samples,'calib': self.calib,'exp_log': self.exp_log,
+									'last_exceeded': self.last,'cur_results': self.cur_results,'cur_samples': self.cur_samples,'calib': self.calib,'flats': self.flats,'exp_log': self.exp_log,
 									'seen_results': sorted(self.seen_results)})
 
 	def sample(self,mjd,cond):
@@ -236,9 +239,81 @@ class Runner():
 				done.add(e['id'])
 				out |= {float(x[1]) for x in ex[:e.get('n_exp',0)]}
 		for r in self.exp_log:
-			if r.get('block_id') in done and r.get('status') == 'good' and r.get('exptime_s'):
-				out.add(float(r['exptime_s']))
+			flat = str(r.get('block_id','')).startswith('calibration:flats-')
+			if (r.get('block_id') in done or flat) and r.get('status') == 'good' and r.get('exptime_s'):
+				out.add(float(r['exptime_s']))   # the science exposures reported, and every good sky flat
 		return sorted(out)
+
+	def flat_filters(self):
+		"""The filters of tonight's completed observations, in the order first used."""
+		out = []
+		for e in self.dsp.log:
+			ex = e.get('exposures') or []
+			if e.get('status') == 'done' or (ex and e.get('n_good',0) >= len(ex)):
+				for x in ex[:e.get('n_exp',0)]:
+					if x[0] not in out:
+						out.append(x[0])
+		return out
+
+	def sunrise(self):
+		"""Sunrise after the end of tonight's observing night (MJD), to the minute."""
+		from .flats import sun_altaz
+		d = self.dsp
+		if getattr(self,'_sunrise',(None,))[0] != d.mjd1:
+			m = d.mjd1
+			while sun_altaz(self.tel,m)[0] < 0 and m < d.mjd1 + 0.25:
+				m += 1 / 1440
+			self._sunrise = (d.mjd1,m)
+		return self._sunrise[1]
+
+	def flat_plan(self,mjd,dec):
+		"""
+		Tonight's dawn sky flats (telescopes.json sky_flats): per_filter flats in each filter of the completed observations,
+		highest priority first (flats.filter_order), from the end of the observing night to sunrise, pointed on the
+		antisolar side of the solar vertical. Skipped when the last cloud map shows cloud there or the weather has the
+		telescope closed in the window. A filter is done when per_filter flats are reported good (block_id
+		'calibration:flats-<filter>'); the flats end at sunrise. Returns None for telescopes without sky flats.
+		"""
+		cf = self.tel.sky_flats
+		if not cf or not cf.get('enabled'):
+			return None
+		from .flats import cloud_at, filter_order, pointing
+		d, n = self.dsp, int(cf.get('per_filter',10))
+		records = json.load(open(cf['records'])) if cf.get('records') and os.path.exists(cf['records']) else None
+		sets = []
+		for f in filter_order(self.flat_filters(),records):
+			bid = f'calibration:flats-{f}'
+			got = [r for r in self.exp_log if r.get('block_id') == bid and r.get('status') == 'good']
+			sets.append({'id': bid,'name': f'Sky flats {f}','filter': f,'count': n,'done': len(got),'status': 'done' if len(got) >= n else 'pending'})
+		start, end = d.mjd1, self.sunrise()
+		target = cf.get('target_fraction',0.5) * (cf.get('saturation_adu',65535) - cf.get('bias_adu',0))
+		plan = {'sets': sets,'start_utc': iso(start),'end_utc': iso(end),'target_adu': round(target),'zenith_offset_deg': cf.get('zenith_offset_deg'),
+				'min_exptime_s': self.tel.min_exptime_s,'max_exptime_s': self.tel.max_exptime_s}
+		todo = [x for x in sets if x['status'] != 'done']
+		if self.flats:
+			status = self.flats['status']
+		elif not sets:
+			status = 'none'
+		elif not todo or mjd >= end:
+			status = 'done'
+		elif mjd < start:
+			status = 'waiting'
+		else:
+			status = 'running'
+		if status == 'running':
+			pt = pointing(self.tel,mjd,cf.get('zenith_offset_deg',20.0))
+			op, t_map = cloud_at(self.viewer,pt['alt_deg'],pt['az_deg'],d.clear)
+			plan.update(pointing=pt,cloud_opacity=op,cloud_map_utc=None if t_map is None else datetime.fromtimestamp(t_map,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
+			why = 'cloud at the flat field on the last cloud map' if op is not None and op >= d.clear else \
+				  'telescope closed for the weather' if dec['action'] == 'close' else None
+			if why:
+				self.flats, status = {'status': 'skipped','why': why}, 'skipped'
+			else:
+				plan['active'] = todo[0]['id']
+		if status == 'done' and not self.flats and sets and mjd >= start:
+			self.flats = {'status': 'done','why': 'all reported' if not todo else 'sunrise'}
+		plan.update(status=status,why=(self.flats or {}).get('why'))
+		return plan
 
 	def calibration(self):
 		"""
@@ -259,6 +334,14 @@ class Runner():
 		todo = [x for x in sets if x['status'] != 'done']
 		status = 'none' if not sets else 'done' if not todo else 'running' if self.calib and self.calib.get('active') else 'pending'
 		return {'status': status,'sets': sets}
+
+	def flat_plan_view(self,mjd):
+		"""Tonight's sky flat plan for the page while science is still under way (no decisions taken from it)."""
+		keep = self.flats
+		try:
+			return self.flat_plan(mjd,{'action': 'view'})
+		finally:
+			self.flats = keep   # viewing never skips or finishes them
 
 	def ingest(self,mjd):
 		"""New exposure results: tonight's log, the observing record, and the running block's results."""
@@ -428,9 +511,17 @@ class Runner():
 		# the science queue cleared (no block running, none planned): a queue of darks for the completed observations,
 		# whatever the weather (dome closed); science that turns up later goes first, and the darks resume after it
 		self.calib = self.calib or {'spent_s': {}}
+		flats = self.flat_plan(mjd,dec) if self.current is None and not queue and dec['action'] in ('idle','close') else self.flat_plan_view(mjd)
+		if flats and flats['status'] in ('waiting','running') and self.current is None and not queue and dec['action'] in ('idle','close'):
+			# sky flats first, then the darks (which then cover the flats' exposure times too)
+			if flats['status'] == 'running':
+				act = next(x for x in flats['sets'] if x['id'] == flats['active'])
+				dec = {'action': 'flats','reason': f"sky flats before the darks: {act['name']}"}
+			else:
+				dec = {'action': 'idle','reason': f"science queue cleared; sky flats from {flats['start_utc'][11:16]} UTC, then darks"}
 		calib = self.calibration()
 		todo = [x for x in calib['sets'] if x['status'] != 'done']
-		if self.current is None and not queue and todo and dec['action'] in ('idle','close'):
+		if self.current is None and not queue and todo and dec['action'] in ('idle','close') and not (flats and flats['status'] in ('waiting','running')):
 			act = todo[0]
 			last = self.calib.get('last_mjd')
 			if self.calib.get('active') == act['id'] and last is not None and (mjd - last) * DAY < 3 * self.cfg['dispatch'].get('step_s',30):
@@ -463,7 +554,7 @@ class Runner():
 							  jumped_utc=self.jumped.get(q['id']))
 						 for q in queue if q['id'] in ids],
 			   'tonight': d.log,'used_s': d.used,'exposure_results': self.exp_log[-200:],'results_file': self.results_path(),'night': self.date,'pool_built_utc': iso(self.pool_mjd),
-			   'targets': self.target_index(mjd),'calibration': calib,
+			   'targets': self.target_index(mjd),'calibration': calib,'flats': flats,
 			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
 							  if self.tel.name in v.get('telescopes',[])}}
 		os.makedirs(os.path.join(self.out,self.tel.name),exist_ok=True)

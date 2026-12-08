@@ -34,7 +34,7 @@ class Telescope():
 		self.mpc_code = s.get('mpc_code')
 		self.location = EarthLocation(lat=s['lat_deg'] * u.deg,lon=s['lon_deg'] * u.deg,height=s['height_m'] * u.m)
 		for k in ('filters','min_alt_deg','max_airmass','sun_max_alt_deg','min_moon_deg','readout_s','slew_deg_s',
-				  'settle_s','pixel_scale_arcsec','fov_deg2','max_trail_arcsec','closure','moon_slit','max_exptime_s','min_exptime_s','standard_exptimes_s','science_min_alt_deg','field_margin_deg',
+				  'settle_s','pixel_scale_arcsec','fov_deg2','max_trail_arcsec','closure','moon_slit','max_exptime_s','min_exptime_s','standard_exptimes_s','sky_flats','science_min_alt_deg','field_margin_deg',
 				  'detector'):
 			setattr(self,k,t.get(k))
 		self.band_map = t.get('band_map') or {}

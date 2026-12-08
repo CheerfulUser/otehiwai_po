@@ -239,7 +239,20 @@
     "source": "Ryan Ridden, 2026-12-08: 'the b&c has a high windshield that when up reduces the minimum altitude to 40deg above horizon. the windshield will be automated eventially to raise and lower but for now assume it is up'",
     "note": "While state is 'up' the telescope's minimum altitude is min_alt_deg_up for every request (targets of opportunity included); 'down' restores min_alt_deg. To be driven by the windshield's automation."
    },
-   "short_name": "B&C"
+   "short_name": "B&C",
+   "sky_flats": {
+    "enabled": true,
+    "per_filter": 10,
+    "per_filter_note": "Ryan Ridden 2026-12-09 asked for sky flats on telescopes that take them, covering every filter of the night's completed observations; 10 per filter (as the darks) until set otherwise.",
+    "zenith_offset_deg": 20.0,
+    "zenith_offset_source": "Chromey & Hasselbacher 1996, PASP 108, 944, section 6: the null point for twilight flats is on the solar circle near the zenith, offset toward the antisolar horizon by 0 to 40 deg (here the middle, 20 deg); about 1% per degree gradient for every 15 deg off the null.",
+    "saturation_adu": 65535,
+    "bias_adu": 986,
+    "target_fraction": 0.5,
+    "level_source": "Target level: target_fraction of the range between the bias (986 ADU at 500 kHz, mjo_notes instruments/octans/2026-12-08_fli_gain_bias_from_archive_flats.md) and the 16-bit clip (65535 ADU), i.e. about 32,300 ADU above bias; provisional until the FLI linearity is measured (#29).",
+    "records": null,
+    "records_note": "Optional JSON of the master flats per filter ({filter: {'age_days', 'noise'}}) to put the oldest and noisiest first; none yet (Ryan Ridden 2026-12-09: 'skip making the records for now')."
+   }
   }
  }
 }

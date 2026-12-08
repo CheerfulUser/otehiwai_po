@@ -1,0 +1,71 @@
+import json
+import numpy as np
+from otehiwai_po.flats import exposure, sky_rate, filter_order, pointing, sun_altaz
+from otehiwai_po.observatory import Telescope
+from otehiwai_po.request import make_request
+from otehiwai_po.results import write_result
+
+M0, M1 = 61374.40, 61374.70
+
+
+def test_flat_exposure_follows_an_exponential_sky():
+	t, why = exposure(1000.0,0.01,32000.0)                       # dawn: brightening
+	assert why is None and abs(t - np.log(1.32) / 0.01) < 1e-9 and t < 32.0
+	t, why = exposure(1000.0,-0.01,32000.0)                      # dusk: fading, longer than the constant-sky 32 s
+	assert why is None and abs(t - np.log(0.68) / -0.01) < 1e-9 and t > 32.0
+	assert exposure(1000.0,-0.05,32000.0,max_s=300)[1] == 'max'   # fades before it gets there
+	assert exposure(1e6,0.01,32000.0,min_s=1)[1] == 'min'          # too bright for the shortest exposure
+	assert abs(exposure(1000.0,0.01,32000.0,dt_s=10)[0] - np.log(1 + 0.32 / np.exp(0.1)) / 0.01) < 1e-9   # the sky moved on 10 s
+	L = [1,2,5,10,20,30,60,120,180,300]
+	assert exposure(1000.0,0.01,32000.0,ladder=L) == (20.0,None)          # 27.8 s rounded down: level under the target
+	assert exposure(1e6,0.01,32000.0,min_s=1,ladder=L)[1] == 'min'
+
+
+def test_sky_rate_from_the_flats_taken():
+	s = 0.004
+	flats = [{'mid_s': m,'exptime_s': 5.0,'level_adu': 5.0 * 2000 * np.exp(s * m)} for m in (0.0,30.0,60.0)]
+	r, s_fit = sky_rate(flats)
+	assert abs(s_fit - s) < 1e-9 and abs(r - 2000 * np.exp(s * 60)) < 1e-6
+	assert sky_rate(flats[:1])[1] is None
+
+
+def test_filter_priority_from_master_records():
+	assert filter_order(['g','r','i']) == ['g','r','i']
+	rec = {'g': {'age_days': 3,'noise': 0.002},'r': {'age_days': 40,'noise': 0.004},'i': {'age_days': 10,'noise': 0.001}}
+	assert filter_order(['g','r','i'],rec)[0] == 'r'                    # oldest and noisiest first
+	assert filter_order(['g','r','z'],rec)[0] == 'z'                    # no master at all: first
+
+
+def test_flat_pointing_is_antisolar_near_the_zenith():
+	t = Telescope('bc')
+	p = pointing(t,M1 + 0.01,20.0)
+	assert p['alt_deg'] == 70.0 and abs(((p['az_deg'] - sun_altaz(t,M1 + 0.01)[1]) % 360) - 180) < 1e-6
+
+
+def test_flats_then_darks_on_the_bc(tmp_path):
+	from datetime import datetime, timezone
+	from astropy.time import Time
+	from otehiwai_po.run import Runner
+	req = make_request('look','A',[{'filter': 'r','exptime': 60,'count': 1}],5,ra=60.0,dec=-60.0)
+	json.dump({'telescope': 'bc','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [req],'errors': {}},open(tmp_path / 'pool_bc.json','w'))
+	view = tmp_path / 'view'
+	view.mkdir()
+	r = Runner('bc',str(tmp_path / 'pool_bc.json'),str(view),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'),work=str(tmp_path))
+
+	def at(mjd):
+		t = Time(mjd,format='mjd').unix
+		json.dump({'updated_utc': datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'wind_speed_kmh': 5,'wind_gust_kmh': 8,
+				   'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(view / 'weather_state.json','w'))
+		return r.step(t)
+	assert at(M0 + 0.1)['action'] == 'start'
+	cleared = at(M0 + 0.15)   # science done well before dawn: wait for the flats, darks after them
+	assert cleared['action'] == 'idle' and 'sky flats from' in cleared['reason'] and cleared['flats']['status'] == 'waiting'
+	dawn = at(r.dsp.mjd1 + 60 / 86400)
+	f = dawn['flats']
+	assert dawn['action'] == 'flats' and f['active'] == 'calibration:flats-r' and f['pointing']['alt_deg'] == 70.0
+	assert 30000 < f['target_adu'] < 33000
+	for k in range(10):
+		write_result(str(tmp_path / 'obs'),'bc','calibration:flats-r',k + 1,'good',filter='r',exptime_s=[5,5,5,10,10,10,10,20,20,20][k],date='2026-11-30')
+	after = at(r.dsp.mjd1 + 300 / 86400)
+	assert after['flats']['status'] == 'done' and after['action'] == 'calibrate'
+	assert [x['exptime'] for x in after['calibration']['sets']] == [5.0,10.0,20.0,60.0]   # the flats' standard times and the science's
