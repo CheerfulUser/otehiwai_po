@@ -1,0 +1,160 @@
+# Observatory folder: dynamic schedules and observation results
+
+`whetu:/home/phys/astronomy/rri38/observatory/` is the shared folder between the dynamic scheduler and the observing computers (test run, December 2026, MOA and the B&C). It has two parts:
+
+| Folder | Contents | Written by | Read by |
+|---|---|---|---|
+| `schedules/<telescope>/<date>_<telescope>_schedule.json` | The scheduler's advice for the telescope: what to observe now and the plan for the rest of the night | The scheduler (copied here every minute) | Observing computers, observers |
+| `observations/<telescope>/<date>_<telescope>_obs.json` | The result of every exposure taken | The observing computer | The scheduler (every 30 s) |
+
+`<telescope>` is `moa` or `bc`. `<date>` is the **local date of the start of the night**: the night of 8-9 December 2026 is `2026-12-08` all night, including after midnight. The rule is the UTC time plus (longitude / 15 − 12) hours, so the date changes at 00:38 UTC (13:38 NZDT).
+
+The folder belongs to group physastr and is group-writable. Copies in `schedules/` are overwritten every minute, so do not edit them.
+
+**The schedule is advice only.** Nothing in this chain commands a telescope. The observer or the telescope's own software decides whether to follow it.
+
+## The chain, from requests to results
+
+1. **Requests**, every 5 min (cron on whetu: `mjo_feeds/run_scheduler.sh pool moa,bc`; code `otehiwai_po.pool`).
+   - The programme sources are read: LOOK comet list, MPC NEOCP, Fink/LSST alerts, LSST shadow deep-drilling fields, and manual requests.
+   - Each target gets exposures in each telescope's filters (MOA R; B&C g, r, i). Times come from the measured detector models, to reach the programme's target S/N.
+   - **Allocation:** each target goes to one telescope only. The B&C takes it when it reaches the S/N in every band; anything fainter goes to MOA.
+   - Output: `scheduler/live/pool_<telescope>.json`.
+2. **Live conditions**, which run all the time:
+   - weather from the MJO weather nodes, checked every 5 s and written when a node publishes (about every 40 s);
+   - rain risk, every minute;
+   - the all-sky camera: a frame every 45 s, arriving on whetu within about a minute. It is turned into a cloud map (opacity 0 to 1 across the sky) and the observer's sky view.
+3. **Dispatch**, every 30 s per telescope (cron: `run_scheduler.sh run <telescope>`; code `otehiwai_po.run`).
+   - Inputs: the pool, weather, cloud and this night's observation results.
+   - It decides what the telescope should do now, under the operating limits: altitude, Moon, Sun, wind, humidity and rain, with a stand-down of 5 min after wind and 30 min after rain.
+   - It plans the rest of the night for a clear sky.
+   - Output: the schedule file, `whetu:/home/users/rri38/html/mjo_monitor/schedule/<telescope>/<date>_<telescope>_schedule.json`, which the site monitor shows. Decisions are logged in `scheduler/live/<date>_<telescope>_decisions.jsonl`.
+4. **Sync to this folder**, every minute (cron: `mjo_feeds/sync_observatory.sh`). The site's `schedule/` is copied into `observatory/schedules/`.
+5. **Observing.** The observing computer reads its schedule file, sets up the block in `block.setup`, and takes the exposures.
+6. **Results.** After each exposure, the observing computer appends its result to `observations/<telescope>/<date>_<telescope>_obs.json`. The format is below.
+7. **The scheduler reads the results** every 30 s, directly from this folder. Good exposures count toward the visit and toward the programme's time; only good exposures are charged. Bad exposures are queued again. The block ends when every exposure has been reported, when one reports `aborted`, or 10 min after its planned end.
+8. **Sync to the site**, every minute (`sync_observatory.sh`). `observatory/observations/` is copied to `whetu:/home/users/rri38/html/mjo_monitor/observations/`. The schedule page lists the results of the running block.
+
+The site monitor shows each telescope's schedule at `https://spcs.canterbury.ac.nz/~rri38/mjo_monitor/schedule.html?tel=moa` (or `?tel=bc`), and from the "Dynamic schedule" button in each telescope's panel.
+
+Typical delays:
+- a new request reaches the schedule within 5 min;
+- a result is acted on within 30 s of being written;
+- a schedule reaches this folder within 1 min of being decided.
+
+## Schedule file format
+
+One JSON object, rewritten every 30 s. Times are ISO UTC (`2026-12-08T09:40:12Z`). MJD fields carry the same times as Modified Julian Dates.
+
+### Top level
+
+| Field | Meaning |
+|---|---|
+| `utc` | When this decision was made |
+| `telescope`, `telescope_name` | `moa` or `bc`, and its full name |
+| `night` | The night's date (as in the file name) |
+| `action` | The advice now: `start` (begin `block`), `continue` (keep observing `block`), `interrupt` (stop the running block and start `block`, for a target of opportunity), `abort` (stop: cloud on the target), `close` (weather limit; see `reason`) or `idle` (nothing observable, or outside the night) |
+| `reason` | Why, for `close`, `abort`, `interrupt` and `idle` (text or a list of texts) |
+| `block` | The block to observe now (see below), or `null` |
+| `queue` | The plan for the rest of the night if it stays clear, in order (see below). The first entry is the next block |
+| `conditions` | `open` (weather allows observing), `reasons` (limits reached), `weather` (the weather record used), `sky_utc_s` (time of the cloud map used), `forecast` (whether a clear-sky forecast was available) |
+| `sky` | Sun and Moon now (`sun_alt_deg`, `moon_alt_deg`, `moon_az_deg`, `moon_illum`), `night_start_utc` and `night_end_utc` (Sun at the telescope's limit), and the telescope's `limits`: `min_alt_deg`, `science_min_alt_deg`, `max_airmass`, `min_moon_deg`, `moon_slit`, `sun_max_alt_deg`, `closure` (wind, gust, humidity and rain limits) and `clear_opacity` |
+| `tonight` | Blocks finished tonight: `id`, `name`, `programme`, `start_mjd`, `end_mjd`, `n_exp`, `n_good`, `open_s` (open-shutter seconds taken), `good_s` (good seconds), `status` and `visits_done` |
+| `used_s` | Good open-shutter seconds per programme tonight |
+| `exposure_results` | The exposure results read tonight, as in the observation file |
+| `results_file` | The observation file the scheduler is reading |
+| `pool_built_utc` | When the requests were last gathered |
+| `programmes` | Programme key to `programme_id` and name |
+
+### `block`: the block to observe now
+
+| Field | Meaning |
+|---|---|
+| `id` | The block's id (the request id, `<programme>:<target name>`). **Use this as `block_id` in the results** |
+| `name`, `programme`, `priority` | Target name, programme key, and priority (0 = target of opportunity) |
+| `start_utc`, `end_utc` | When the block started and when it should end (set-up, exposures and readouts) |
+| `overhead_s`, `duration_s` | Slew and filter change (s); exposures and readouts (s) |
+| `exposures` | The exposures **still to take**, in order, as `[filter, exposure time (s)]`. Number the results 1, 2, ... in this order |
+| `pointing`, `pointing_hms` | Field centre `[RA, Dec]` (deg, and as text) when the block also `covers` other targets in the same field |
+| `covers`, `covers_names` | Ids and names of other targets inside the same field |
+| `alt`, `az` | Altitude and azimuth at the start (deg; azimuth from north through east) |
+| `p_clear`, `urgency` | Forecast fraction of the block that stays clear; block length over the time the target remains observable tonight |
+| `results` | The results reported so far for this block |
+| `jumped_utc` | Set when an alert or target of opportunity jumped the queue |
+| `setup` | Everything needed to set up the observation (below) |
+
+### `setup`: the settings for a target (in `block` and in every `queue` entry)
+
+| Field | Meaning |
+|---|---|
+| `id`, `name` | As above |
+| `programme`, `programme_id`, `programme_name` | Programme key, test ID (MJO-T00 manual requests, T01 NEOCP, T02 LOOK, T03 Fink alerts, T04 LSST shadow), and name |
+| `priority`, `too` | Priority; `true` for a target of opportunity |
+| `ra_deg`, `dec_deg`, `ra_hms`, `dec_dms`, `equinox` | Position (J2000; for a moving target, at the start) |
+| `moving`, `rate_ra_arcsec_min`, `rate_dec_arcsec_min` | Moving target, and its rates on the sky (arcsec/min; RA rate includes cos Dec) |
+| `magnitude` | Source magnitude used for the exposure times (`null` for depth-based fields) |
+| `exposures` | The exposure plan by filter: `filter`, `exptime` (s), `count`, `snr` (predicted), `snr_target`, `basis` (`model`, `depth` or `rough`), `limit` (a cap that applied: `max`, `trail` or `min`) |
+| `n_exp`, `exp_done` | Exposures in a visit; good exposures already taken in a visit cut short |
+| `duration_s` | Exposures and readouts of the remaining exposures (s) |
+| `visits_left`, `cadence_s` | Visits still wanted tonight; seconds between visits |
+| `allocation` | `telescope` and `reason`: why this telescope has the target |
+| `alt_deg`, `az_deg`, `airmass`, `moon_sep_deg` | At the start (deg) |
+| `window_end_utc`, `last_night` | End of the target's observing window; `true` if tonight is its last night |
+
+### `queue` entries
+
+`id`, `name`, `programme`, `priority`, `start_utc`, `end_utc` (planned, assuming clear sky), `start_mjd`, `end_mjd`, `setup` (as above) and `jumped_utc`. The plan changes with cloud, weather and new requests. Follow `block` and `action`, not the queue.
+
+## Observation file format (what the observing computer writes)
+
+One file per telescope per night: `observations/<telescope>/<date>_<telescope>_obs.json`, with `<date>` the night's date as in the schedule file name.
+
+```json
+{
+ "telescope": "moa",
+ "night": "2026-12-08",
+ "exposures": [
+  {"block_id": "look:C/2022 E3", "exposure": 1, "status": "good", "reason": null,
+   "filter": "R", "exptime_s": 259, "start_utc": "2026-12-08T09:41:30Z", "end_utc": "2026-12-08T09:45:49Z",
+   "file": "MOA_20261208_0001.fits", "metrics": {"fwhm_arcsec": 2.1, "sky_adu": 1450}},
+  {"block_id": "neo:C46XY11", "exposure": 1, "status": "bad", "reason": "cloud",
+   "filter": "R", "exptime_s": 10, "start_utc": "2026-12-08T09:50:02Z", "end_utc": "2026-12-08T09:50:12Z",
+   "file": "MOA_20261208_0002.fits", "metrics": {}}
+ ]
+}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `block_id` | Yes | `block.id` from the schedule file |
+| `exposure` | Yes | 1-based number of the exposure within the block, in the order of `block.exposures` |
+| `status` | Yes | `good` (usable), `bad` (taken but not usable: cloud, tracking, focus, ...) or `aborted` (the block was stopped at this exposure) |
+| `reason` | No | Why an exposure is bad or the block aborted |
+| `filter`, `exptime_s` | No | As taken (`exptime_s` is used for the programme's time; the planned time otherwise) |
+| `start_utc`, `end_utc` | No | Exposure start and end, ISO UTC |
+| `file` | No | Frame name or path |
+| `metrics` | No | Numbers, for example `fwhm_arcsec`, `sky_adu`, `snr`, `zeropoint` |
+
+How to write it:
+- **Append:** after each exposure, add an entry to `exposures`. Never change or remove earlier entries. The scheduler reads each entry once, keyed by `block_id`, `exposure` and `end_utc`.
+- **Write it whole, then rename:** write `<file>.tmp` and then rename it over `<file>`, so the scheduler never reads half a file. An unreadable file is retried at the next step.
+- **Invalid entries:** an entry missing a required field, or with any other status, is reported in the scheduler's log and skipped.
+- **Writing from whetu:** `python -m otehiwai_po.results --root /home/phys/astronomy/rri38/observatory/observations --telescope moa --block 'look:C/2022 E3' --exposure 1 --status good --filter R --exptime 259 --file MOA_0001.fits --metric fwhm_arcsec=2.1`, run in the otehiwai_po clone. From Python it is `otehiwai_po.results.write_result(...)`, which appends under a lock.
+
+What the scheduler does with results:
+- Each good exposure counts toward the visit, and its exposure time toward the programme's time.
+- A visit counts as done when all its exposures are good.
+- Bad exposures are taken again in a later block.
+- An `aborted` result ends the block at once.
+- Results for a block other than the running one are recorded, but do not change the running block.
+
+## Code and settings
+
+| What | Where |
+|---|---|
+| Scheduler | `otehiwai_po`, branch `dynamic` (whetu clone `/home/phys/astronomy/rri38/code/otehiwai_po`) |
+| Operating limits, filters, overheads | `otehiwai_po/data/telescopes.json` |
+| Programmes, S/N targets, allocation, weights, stand-downs | `otehiwai_po/data/programmes.json` |
+| Cron launchers and the sync | `mjo_feeds` (`run_scheduler.sh`, `sync_observatory.sh`) |
+| Logs | `whetu:/home/phys/astronomy/rri38/web/feeds_logs/` (`scheduler_<telescope>.log`, `sync_observatory.log`) |
+| Notes | mjo_notes `telescopes/moa_1.8m/operations/2026-12-03_dynamic_scheduler.md` |
