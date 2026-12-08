@@ -40,7 +40,7 @@ def tonight(telescope):
 	"""Local date of the start of the night under way for a telescope (pool.night_date)."""
 	from .observatory import Telescope
 	from .pool import night_date
-	return night_date(datetime.now(timezone.utc),Telescope(telescope).lon)
+	return night_date(datetime.now(timezone.utc))
 
 
 def obs_path(root,telescope,date):

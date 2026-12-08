@@ -14,17 +14,16 @@ from .observatory import Telescope, night_bounds, load_config
 from .sources import look, neo, fink, inbox, repeats, lsst_shadow
 
 
-def night_date(now,lon):
+def night_date(now,lon=None):
 	"""
-	Local date of the night under way (local time minus 12 h), as 'YYYY-MM-DD'.
+	The date of the night under way, as 'YYYY-MM-DD': the local date (telescopes.json site timezone) of the time
+	day_start_local_h hours earlier, so a new night begins at that local clock time every day (13:00, Ryan Ridden
+	2026-12-09), daylight saving included. lon is not used (kept for callers).
 	"""
-	return (now + timedelta(hours=lon / 15.0 - 12)).strftime('%Y-%m-%d')
-
-
-def build_from(telescope,date,lead_h):
-	"""When the night of date starts to be scheduled (MJD): lead_h hours before its sunset (the Sun at the horizon)."""
-	sunset = night_bounds(telescope,date,sun_alt=0.0)[0]
-	return None if sunset is None else sunset - lead_h / 24.0
+	from zoneinfo import ZoneInfo
+	site = load_config('telescopes.json')['site']
+	local = now.astimezone(ZoneInfo(site['timezone']))
+	return (local - timedelta(hours=site['day_start_local_h'])).strftime('%Y-%m-%d')
 
 
 def build(telescope,date,cache_dir,inbox_dir=None,now_mjd=None,programmes=None):
@@ -67,17 +66,10 @@ def main():
 	ap.add_argument('--inbox')
 	a = ap.parse_args()
 	pools = {}
-	lead_h = load_config('programmes.json')['dispatch'].get('build_lead_h')
 	for name in a.telescope.split(','):
 		tel = Telescope(name)
-		date = a.date or night_date(datetime.now(timezone.utc),tel.lon)
-		start = build_from(tel,date,lead_h) if lead_h is not None and not a.date else None
-		if start is not None and Time.now().mjd < start:   # tonight's schedule is not built yet: the last one stays
-			print(f"{name}: the night of {date} is scheduled from {Time(start,format='mjd').isot[:16]} UTC ({lead_h:g} h before sunset)",flush=True)
-			continue
+		date = a.date or night_date(datetime.now(timezone.utc))   # a new night from 13:00 local
 		pools[name] = build(tel,date,os.path.join(a.out,'cache'),a.inbox)
-	if not pools:
-		return
 	if len(pools) > 1:
 		from .allocate import allocate
 		alloc = load_config('programmes.json').get('allocation',{})

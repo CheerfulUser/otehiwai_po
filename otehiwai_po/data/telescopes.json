@@ -5,7 +5,10 @@
   "lat_deg": -43.985743,
   "lon_deg": 170.465062,
   "height_m": 1030.5,
-  "source": "mjo_site_overview model.json summit (LiDAR ground height)"
+  "source": "mjo_site_overview model.json summit (LiDAR ground height)",
+  "timezone": "Pacific/Auckland",
+  "day_start_local_h": 13,
+  "day_start_note": "Ryan Ridden, 2026-12-09: 'building starting at 1pm local time each day is better. otherwise the start time will change'. A night's date is the local date of the time 13 h earlier: the next night's pool, schedule, observation and status files start at 13:00 local."
  },
  "telescopes": {
   "moa": {

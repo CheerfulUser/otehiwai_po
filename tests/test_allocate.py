@@ -72,12 +72,12 @@ def test_cloud_handover_standby_copies():
 	assert [e['filter'] for e in moa['Alert']['standby']['request']['exposures']] == ['g','r','i']
 
 
-def test_schedule_built_from_an_hour_before_sunset():
-	from otehiwai_po.pool import build_from
-	from otehiwai_po.observatory import Telescope, night_bounds
-	t = Telescope('moa')
-	sunset = night_bounds(t,'2026-12-09',sun_alt=0.0)[0]
-	assert abs(build_from(t,'2026-12-09',1.0) - (sunset - 1 / 24)) < 1e-9
-	from astropy.time import Time
-	local = Time(sunset,format='mjd').datetime   # UTC; NZDT is UTC+13: sunset near 21:10 local
-	assert 7 <= local.hour <= 9
+def test_night_date_changes_at_one_pm_local():
+	from datetime import datetime, timezone
+	from otehiwai_po.pool import night_date
+	# summer (NZDT, UTC+13): 12:59 local is still last night, 13:00 the new one
+	assert night_date(datetime(2026,12,8,23,59,tzinfo=timezone.utc)) == '2026-12-08'   # 12:59 NZDT on 12-09
+	assert night_date(datetime(2026,12,9,0,0,tzinfo=timezone.utc)) == '2026-12-09'     # 13:00 NZDT
+	# winter (NZST, UTC+12): the same local clock time
+	assert night_date(datetime(2026,7,9,0,59,tzinfo=timezone.utc)) == '2026-07-08'     # 12:59 NZST
+	assert night_date(datetime(2026,7,9,1,0,tzinfo=timezone.utc)) == '2026-07-09'      # 13:00 NZST

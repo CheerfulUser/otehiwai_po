@@ -8,7 +8,7 @@
 | `observations/<telescope>/<date>_<telescope>_obs.json` | The result of every exposure taken | The observing computer | The scheduler (every 30 s) |
 | `status/<telescope>/<date>_<telescope>_status.json` | The telescope's live position and state: the latest only, overwritten | The telescope's control or observing computer | The site monitor (the telescope beam), via a copy every 5 s |
 
-`<telescope>` is `moa` or `bc`. `<date>` is the **local date of the start of the night**: the night of 8-9 December 2026 is `2026-12-08` all night, including after midnight. The rule is the UTC time plus (longitude / 15 − 12) hours, so the date changes at 00:38 UTC (13:38 NZDT).
+`<telescope>` is `moa` or `bc`. `<date>` is the **local date of the start of the night**: the night of 8-9 December 2026 is `2026-12-08` all night, including after midnight. The date changes at 13:00 local time (NZST or NZDT) every day: the night's date is the local date of the time 13 hours earlier, and the next night's schedule starts at 13:00.
 
 The folder belongs to group physastr and is group-writable. Copies in `schedules/` are overwritten every minute, so do not edit them.
 
