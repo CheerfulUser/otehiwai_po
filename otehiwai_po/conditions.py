@@ -22,30 +22,40 @@ def weather_open(state,closure,since=None,standdown=None):
 	limits. Returns (open, reasons). A limit whose value is missing closes the telescope. Stand-downs: since
 	{'rain': s, 'wind': s} (seconds since the rain rate last read above zero, and since the wind or gust last read above
 	its limit; None when not on record) and standdown {'rain': s, 'wind': s} keep the telescope closed after the limit
-	is back within range.
+	is back within range, each listed as its own reason in that reason's place (rain, wind, humidity).
 	"""
 	since, standdown = since or {}, standdown or {}
+
+	def stood_down(kind,what):   # a stand-down closes the telescope for its own reason, in that reason's place
+		s, sd = since.get(kind), standdown.get(kind,0)
+		return [f'{kind} stand-down ({s / 60:.0f} of {sd / 60:.0f} min since {what})'] if s is not None and s < sd else []
+
 	reasons = []   # in closure priority: rain, then wind, then humidity (cloud, the lowest, is judged per target)
-	if closure.get('rain'):
-		r = state.get('rain_rate_mm_h')
-		if r is None:
-			reasons.append('rain_rate_mm_h missing')
-		elif r > 0:
-			reasons.append(f'rain {r:.2f} mm/h')
-	for key in ('wind_speed_kmh','wind_gust_kmh','humidity_pct'):
+	r = state.get('rain_rate_mm_h')
+	if closure.get('rain') and r is None:
+		reasons.append('rain_rate_mm_h missing')
+	elif closure.get('rain') and r > 0:
+		reasons.append(f'rain {r:.2f} mm/h')
+	else:
+		reasons += stood_down('rain','the rain rate fell to zero')
+	wind = []
+	for key in ('wind_speed_kmh','wind_gust_kmh'):
 		lim = closure.get(key)
 		if lim is None:
 			continue
 		v = state.get(key)
 		if v is None:
-			reasons.append(f'{key} missing')
+			wind.append(f'{key} missing')
 		elif v > lim:
-			reasons.append(f'{key} {v:.0f} > {lim}')
-	if not reasons:
-		for kind, what in (('rain','the rain rate fell to zero'),('wind','the wind fell under the limit')):
-			s, sd = since.get(kind), standdown.get(kind,0)
-			if s is not None and s < sd:
-				reasons.append(f'{kind} stand-down ({s / 60:.0f} of {sd / 60:.0f} min since {what})')
+			wind.append(f'{key} {v:.0f} > {lim}')
+	reasons += wind or stood_down('wind','the wind fell under the limit')
+	lim = closure.get('humidity_pct')
+	if lim is not None:
+		v = state.get('humidity_pct')
+		if v is None:
+			reasons.append('humidity_pct missing')
+		elif v > lim:
+			reasons.append(f'humidity_pct {v:.0f} > {lim}')
 	return not reasons, reasons
 
 

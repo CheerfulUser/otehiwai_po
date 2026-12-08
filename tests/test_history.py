@@ -188,3 +188,14 @@ def test_cloud_exposures_from_the_calculator_keep_the_snr():
 	f = cp['exptime'] / ex[0]['exptime']
 	assert 10 ** (0.4 * 0.5) - 0.05 <= f <= 10 ** (0.8 * 0.5) + 0.05   # between the source- and sky-limited cases
 	assert d.cloud_plan(0,0.0)['R']['exptime'] == ex[0]['exptime']
+
+
+def test_standdown_counts_as_its_reason_in_priority_order():
+	from otehiwai_po.conditions import weather_open
+	lim = {'wind_speed_kmh': 40,'wind_gust_kmh': 50,'humidity_pct': 95,'rain': True}
+	calm = {'wind_speed_kmh': 10,'wind_gust_kmh': 15,'humidity_pct': 99,'rain_rate_mm_h': 0}
+	ok, r = weather_open(calm,lim,since={'rain': 600,'wind': 60},standdown={'rain': 1800,'wind': 300})
+	assert not ok and [x.split()[0] for x in r] == ['rain','wind','humidity_pct']   # both stand-downs listed with humidity over
+	ok, r = weather_open(dict(calm,humidity_pct=50,wind_speed_kmh=60),lim,since={'rain': 600,'wind': 0},standdown={'rain': 1800,'wind': 300})
+	assert r[0].startswith('rain stand-down') and r[1].startswith('wind_speed_kmh 60')
+	assert weather_open(dict(calm,humidity_pct=50),lim,since={'rain': 2000,'wind': 400},standdown={'rain': 1800,'wind': 300}) == (True,[])
