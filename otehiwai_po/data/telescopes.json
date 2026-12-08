@@ -226,7 +226,13 @@
     "R": "r",
     "V": "g"
    },
-   "band_map_source": "Dynamic-scheduler test run, 2026-12-08: programme requests written in MOA bands are observed in the nearest Sloan band on the B&C"
+   "band_map_source": "Dynamic-scheduler test run, 2026-12-08: programme requests written in MOA bands are observed in the nearest Sloan band on the B&C",
+   "windshield": {
+    "state": "up",
+    "min_alt_deg_up": 40.0,
+    "source": "Ryan Ridden, 2026-12-08: 'the b&c has a high windshield that when up reduces the minimum altitude to 40deg above horizon. the windshield will be automated eventially to raise and lower but for now assume it is up'",
+    "note": "While state is 'up' the telescope's minimum altitude is min_alt_deg_up for every request (targets of opportunity included); 'down' restores min_alt_deg. To be driven by the windshield's automation."
+   }
   }
  }
 }

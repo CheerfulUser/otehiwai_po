@@ -1,0 +1,26 @@
+from otehiwai_po.observatory import Telescope, night_bounds
+from otehiwai_po.request import make_request
+from otehiwai_po.exptime import exposures
+from otehiwai_po.allocate import allocate
+
+DATE = '2026-11-30'
+
+
+def pools_for(targets):
+	out = {}
+	for t, bands in (('moa',['R']),('bc',['g','r','i'])):
+		T = Telescope(t)
+		m0, m1 = night_bounds(T,DATE)
+		reqs = [make_request('look',name,exposures(T,bands,mag,10,count=1),5,ra=ra,dec=dec,magnitude=mag) for name, ra, dec, mag in targets]
+		out[t] = {'telescope': t,'date': DATE,'night_mjd': [m0,m1],'built_mjd': m0,'requests': reqs,'errors': {}}
+	return out
+
+
+def test_windshield_raises_the_bc_limit_and_allocation_follows_visibility():
+	bc = Telescope('bc')
+	assert bc.windshield['state'] == 'up' and bc.min_alt_deg == 40.0
+	# two bright targets the B&C reaches S/N on: one high in the south, one that peaks near 36 deg (Dec +10)
+	p = allocate(pools_for([('High',60.0,-45.0,15.0),('Low',60.0,10.0,15.0)]))
+	where = {r['name']: (t,r['allocation']['reason']) for t, q in p.items() for r in q['requests']}
+	assert where['High'][0] == 'bc'
+	assert where['Low'][0] == 'moa' and 'bc cannot observe it tonight' in where['Low'][1]

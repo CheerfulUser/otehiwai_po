@@ -38,6 +38,13 @@ class Telescope():
 				  'detector'):
 			setattr(self,k,t.get(k))
 		self.band_map = t.get('band_map') or {}
+		# a raised windshield blocks the sky below its own altitude limit (telescopes.json 'windshield')
+		self.windshield = t.get('windshield')
+		if self.windshield and self.windshield.get('state') == 'up':
+			lim = float(self.windshield['min_alt_deg_up'])
+			self.min_alt_deg = max(self.min_alt_deg or 0.0,lim)
+			if self.science_min_alt_deg is not None:
+				self.science_min_alt_deg = max(self.science_min_alt_deg,lim)
 		self._filter_change = t.get('filter_change_s',{})
 
 	def filter_time(self,f0,f1):

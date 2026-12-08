@@ -235,7 +235,7 @@ class Runner():
 				'moon_illum': float(g.moon_illum[j]),'night_start_utc': iso(g.mjd[0]),'night_end_utc': iso(d.mjd1),
 				'limits': {'min_alt_deg': t.min_alt_deg,'science_min_alt_deg': t.science_min_alt_deg,'max_airmass': t.max_airmass,
 						   'min_moon_deg': t.min_moon_deg,'moon_slit': t.moon_slit,'sun_max_alt_deg': t.sun_max_alt_deg,
-						   'closure': t.closure,'clear_opacity': d.clear}}
+						   'closure': t.closure,'clear_opacity': d.clear,'windshield': t.windshield}}
 
 	def step(self,now_s=None):
 		now_s = now_s or time.time()
