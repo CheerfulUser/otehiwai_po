@@ -33,6 +33,11 @@ def iso(mjd):
 	return Time(mjd,format='mjd').isot[:19] + 'Z'
 
 
+# cloud extinctions (mag) at which each target's exposures are tabulated by the exposure time calculator
+# (Dispatcher.cloud_plan), so the site can show the exposure under the cloud at the target's current position
+CLOUD_GRID_MAG = (0.0,0.25,0.5,0.75,1.0,1.5,2.0)
+
+
 def sexagesimal(ra,dec):
 	"""RA as hh:mm:ss.s and Dec as +dd:mm:ss."""
 	from astropy.coordinates import Angle
@@ -213,7 +218,8 @@ class Runner():
 			   'ra_deg': ra,'dec_deg': dec,'ra_hms': rah,'dec_dms': decd,'equinox': 'J2000','moving': 'track' in r,
 			   'magnitude': r.get('magnitude'),'exposures': r['exposures'],'n_exp': int(d.n_exp[i]),
 			   'exp_done': int(d.p[i]),'duration_s': float(d.dur[i]),'visits_left': int(d.remaining(r)),
-			   'cadence_s': r.get('cadence_s'),'allocation': r.get('allocation'),'source': r.get('source'),'links': links(r)}
+			   'cadence_s': r.get('cadence_s'),'allocation': r.get('allocation'),'source': r.get('source'),'links': links(r),
+			   'cloud_table': [[e,d.cloud_plan(i,e)] for e in CLOUD_GRID_MAG]}
 		if 'track' in r:   # rates on the sky ("/min, RA including cos Dec) over the next 10 min
 			ra1, dec1 = (float(x[0]) for x in positions(r,[mjd + 10 / 1440]))
 			out['rate_ra_arcsec_min'] = ((ra1 - ra + 180) % 360 - 180) * np.cos(np.radians(dec)) * 3600 / 10
