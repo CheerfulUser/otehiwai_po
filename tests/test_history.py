@@ -60,3 +60,21 @@ def test_completed_visit_is_logged_but_projection_is_not(tmp_path):
 	d.record(dec,M0 + 0.11,len(dec['exposures']),'done')
 	assert len(h.records) == 1 and h.records[0]['key'] == target_key(d.requests[dec['i']])
 	assert len(History(str(tmp_path / 'visits.jsonl')).records) == 1   # persisted for the next night
+
+
+def test_priority_is_a_weight_so_an_overdue_underserved_target_can_win():
+	# LSST shadow (priority 9) against Fink (priority 1): Fink wins when both are on schedule; an LSST field
+	# never observed (cadence weight 3) in a programme far below its share (share weight 4) outranks it
+	c = cfg(lsst_shadow={'target_cadence_days': 1.0,'share': 0.5},fink={'share': 0.5})
+	s = req('S',60.0,-60.0,'lsst_shadow',priority=9)
+	f = req('F',61.0,-60.0,'fink',priority=1)
+	on_time = History(records=[{'mjd': M0 - 0.9,'programme': 'lsst_shadow','key': target_key(s),'open_s': 1000.0},
+							   {'mjd': M0 - 0.9,'programme': 'fink','key': 'fink:z','open_s': 1000.0}])
+	assert Dispatcher(TEL,[s,f],M0,M1,c,history=on_time).decide(M0 + 0.2,Conditions())['name'] == 'F'
+	behind = History(records=[{'mjd': M0 - 2.0,'programme': 'fink','key': 'fink:z','open_s': 20000.0}])
+	assert Dispatcher(TEL,[s,f],M0,M1,c,history=behind).decide(M0 + 0.2,Conditions())['name'] == 'S'
+
+
+def test_target_of_opportunity_still_first():
+	d = Dispatcher(TEL,[req('F',61.0,-60.0,'fink',priority=1),req('N',62.0,-60.0,'neo',priority=0,too=True)],M0,M1)
+	assert d.decide(M0 + 0.2,Conditions())['name'] == 'N'

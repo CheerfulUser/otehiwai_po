@@ -189,13 +189,23 @@ class Dispatcher():
 		left = (self.cs[:,-1] - self.cs[:,i]) * self.step_s
 		urg = np.clip(self.dur / np.maximum(left,self.step_s),0,1)
 		share, weight, cadw = self.programme_weights(mjd)
+		pw = self.priority_weights()
 		eligible = active & (self.p == 0) & clear_now   # neighbours that still need a whole visit
 		n_extra = (self.nb & eligible[None,:]).sum(axis=1) if len(self.nb) else np.zeros(n)
-		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share * weight * cadw * (1 + n_extra)
+		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share * weight * cadw * pw * (1 + n_extra)
 		self._eligible = eligible
 		info = {'opacity': op,'clear_min': cm,'p_clear': p_clear,'overhead_s': over,'urgency': urg,'alt': alt,'az': az,
-				'share': share,'weight': weight,'cadence_weight': cadw}
+				'share': share,'weight': weight,'cadence_weight': cadw,'priority_weight': pw}
 		return feasible, merit, info
+
+	def priority_weights(self):
+		"""
+		Priority as a merit weight: priority^-priority_exponent for priorities above interrupt_priority (lower
+		priority numbers weigh more); targets of opportunity get 1 (they are chosen first in best()).
+		"""
+		d = self.cfg.get('dispatch',{})
+		p = self.prio.astype(float)
+		return np.where(p > d.get('interrupt_priority',0),np.maximum(p,1.0)**-d.get('priority_exponent',1.0),1.0)
 
 	def programme_weights(self,mjd):
 		"""
@@ -238,8 +248,10 @@ class Dispatcher():
 		f, m, info = self.candidates(mjd,cond,exclude)
 		if not f.any():
 			return None, info
-		tier = self.prio[f].min()
-		pick = f & (self.prio == tier)
+		# targets of opportunity (interrupt_priority) come first; all other priorities compete through their
+		# priority weight in the merit (priority_weights)
+		too = self.prio <= self.cfg.get('dispatch',{}).get('interrupt_priority',0)
+		pick = f & too if (f & too).any() else f & ~too
 		return int(np.argmax(np.where(pick,m,-np.inf))), info
 
 	def decide(self,mjd,cond,current=None):
