@@ -34,3 +34,13 @@ def test_source_links():
 	assert links({'programme': 'fink','name': 'LSST 170046118645727258'})[0]['url'] == 'https://lsst.fink-portal.org/170046118645727258'
 	assert 'sstr=C/2022%20E3' in links({'programme': 'look','name': 'C/2022 E3'})[0]['url']
 	assert links({'programme': 'inbox','name': 'X'}) == []
+
+
+def test_fink_stars_left_out_by_class_and_parallax_tns_typed_kept():
+	from otehiwai_po.sources.fink import star_reason
+	ex = {'cats_classes': [21],'gaia_parallax_snr': 3.0}
+	assert star_reason({'f:clf_cats_class': 21},ex) == 'cats 21'
+	assert star_reason({'f:clf_cats_class': 11,'f:xm_gaiadr3_Plx': 2.0,'f:xm_gaiadr3_e_Plx': 0.1},ex) == 'gaia parallax'
+	assert star_reason({'f:clf_cats_class': 11,'f:xm_gaiadr3_Plx': 0.1,'f:xm_gaiadr3_e_Plx': 0.2},ex) is None
+	assert star_reason({'f:clf_cats_class': 21,'f:xm_tns_type': 'SN Ia'},ex) is None
+	assert star_reason({'f:clf_cats_class': 'nan'},ex) is None

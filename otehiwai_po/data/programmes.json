@@ -163,7 +163,14 @@
      "i"
     ]
    },
-   "telescope_filters_note": "Ryan Ridden, 2026-12-08: 'all test programs will request moa r on moa'; 'allow gri on B&C'"
+   "telescope_filters_note": "Ryan Ridden, 2026-12-08: 'all test programs will request moa r on moa'; 'allow gri on B&C'",
+   "exclude": {
+    "cats_classes": [
+     21
+    ],
+    "gaia_parallax_snr": 3.0
+   },
+   "exclude_note": "Ryan Ridden, 2026-12-09: 'there are a lot of stars in the fink alerts. can we filter these out?', 'fink contains classification info, we should be using that'. Left out: Fink CATS broad class 21 (periodic: RR Lyrae, eclipsing binaries, ...; arXiv:2404.08798) and a Gaia DR3 counterpart with parallax > 3 sigma (CATS calls 55 of 64 such parallax stars SN-like, so the classifier alone misses them). Never left out: a spectroscopic type in TNS. Measured on 582 recent objects of the extragalactic_lt20mag_candidate tag (2026-12-09): 115 class 21, 64 parallax stars (6 in both); no TNS-typed supernova in class 21."
   },
   "inbox": {
    "name": "Manual and external requests (inbox folder)",
