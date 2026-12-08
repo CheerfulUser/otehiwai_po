@@ -106,7 +106,7 @@ One JSON object, rewritten every 30 s. Times are ISO UTC (`2026-12-08T09:40:12Z`
 | `n_exp`, `exp_done` | Exposures in a visit; good exposures already taken in a visit cut short |
 | `duration_s` | Exposures and readouts of the remaining exposures (s) |
 | `visits_left`, `cadence_s` | Visits still wanted tonight; seconds between visits |
-| `allocation` | `telescope` and `reason`: why this telescope has the target |
+| `allocation` | `telescope`; `reason`, the full reason this telescope has the target; and `reason_short`, a short version for display, for example `MOA only`, `bright enough for B&C` or `B&C short of S/N` |
 | `alt_deg`, `az_deg`, `airmass`, `moon_sep_deg` | At the start (deg) |
 | `window_end_utc`, `last_night` | End of the target's observing window; `true` if tonight is its last night |
 
