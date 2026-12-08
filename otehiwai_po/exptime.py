@@ -58,13 +58,29 @@ def limiting_magnitude(snr_target,exptime_s,band,det,sky_mag=None,fwhm_arcsec=No
 	return zp - 2.5 * np.log10(S / t)
 
 
+def standard(want,ladder,hi=None):
+	"""
+	An exposure time on the telescope's standard ladder (telescopes.json standard_exptimes_s), so the darks needed stay
+	few: the shortest standard time at or above want, or where that would pass hi (the longest exposure or the trailing
+	limit) the longest standard time at or below hi. Without a ladder (or none at or below hi), want rounded up to whole
+	seconds.
+	"""
+	if ladder:
+		ok = sorted(float(s) for s in ladder if hi is None or s <= hi + 1e-9)
+		up = [s for s in ok if s >= want - 1e-6]
+		if up:
+			return up[0]
+		if ok:
+			return ok[-1]
+	return float(max(1,int(np.ceil(want - 1e-6))))
+
+
 def plan(telescope,band,magnitude,snr_target,rate=None,depth_mag=None,airmass=1.2,**conditions):
 	"""
 	Exposure for one band of a request: the time reaching snr_target on a point source of the given magnitude from
 	the telescope's detector model, within the telescope's shortest and longest exposures and the trailing limit for a
-	moving target (rate in "/min); without a magnitude, the time reaching snr_target at depth_mag; without a model for
-	the band, the original magnitude relation (utilly.rough_exptime). Returns a dict with exptime (s, whole seconds
-rounded up),
+	moving target (rate in "/min), on the telescope's standard exposure times (standard()); without a magnitude, the time reaching snr_target at depth_mag; without a model for
+	the band, the original magnitude relation (utilly.rough_exptime). Returns a dict with exptime (s, the standard time at or above the need),
 	snr (predicted at that exposure, None without a model), snr_target and basis ('model', 'depth', 'rough'), and
 	'limit' naming the cap that applied ('max', 'trail', 'min') if any.
 	"""
@@ -81,15 +97,18 @@ rounded up),
 		want = float(telescope.max_exptime_s)
 		basis = 'depth'
 	limit = None
+	hi = telescope.max_exptime_s
 	if telescope.max_exptime_s is not None and want > telescope.max_exptime_s:
 		want, limit = float(telescope.max_exptime_s), 'max'
 	if rate is not None and rate > 0:
 		trail = float(telescope.max_exptime(rate))
+		hi = trail if hi is None else min(hi,trail)
 		if want > trail:
 			want, limit = trail, 'trail'
 	if telescope.min_exptime_s is not None and want < telescope.min_exptime_s:
 		want, limit = float(telescope.min_exptime_s), 'min'
-	t = max(1,int(np.ceil(want - 1e-6)))   # round up so the target S/N is reached
+	t = standard(want,getattr(telescope,'standard_exptimes_s',None),hi)   # at or above the need, so the target S/N is reached
+	t = int(t) if float(t).is_integer() else t
 	pred = float(snr(mag,t,band,det,airmass=airmass,**conditions)) if (det is not None and mag is not None) else None
 	return {'exptime': t,'snr': pred,'snr_target': float(snr_target),'basis': basis,'limit': limit}
 

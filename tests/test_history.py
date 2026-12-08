@@ -170,7 +170,8 @@ def test_thin_cloud_allowed_with_longer_exposures_thick_cloud_not():
 	thin = d.decide(M0 + 0.2,sky(0.4))   # 0.55 mag: under the limit
 	assert thin['action'] == 'start' and abs(thin['cloud_ext_mag'] - 0.555) < 0.01
 	f = 10 ** (0.8 * thin['cloud_ext_mag'])
-	assert [t for _, t in thin['exposures']] == [float(np.ceil(60 * f))] * 3
+	from otehiwai_po.exptime import standard
+	assert [t for _, t in thin['exposures']] == [standard(60 * f,TEL.standard_exptimes_s,300)] * 3 == [180.0] * 3   # 167 s needed
 	assert d.decide(M0 + 0.2,sky(0.6))['action'] == 'idle'   # 0.99 mag: over the limit
 	cur = dict(thin)
 	assert d.decide(M0 + 0.21,sky(0.6),current=cur)['action'] == 'abort'

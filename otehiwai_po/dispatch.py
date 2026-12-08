@@ -206,10 +206,11 @@ class Dispatcher():
 		Request i's exposure time per band under ext mag of cloud, from the exposure time calculator (exptime.plan) for
 		the source dimmed by the cloud (its magnitude, or for a depth-based request its programme's depth_mag, plus ext)
 		at the band's target S/N, within the telescope's exposure limits and a moving target's trailing limit. Bands
-		without a detector model or S/N target scale by 10^(0.8 ext) up to the request's longest exposure. Returns
+		without a detector model or S/N target scale by 10^(0.8 ext) up to the request's longest exposure. Times are on the
+		telescope's standard ladder (exptime.standard). Returns
 		{band: {'exptime', 'snr', 'snr_target', 'basis', 'limit'}}, cached per request and 0.01 mag.
 		"""
-		from .exptime import plan
+		from .exptime import plan, standard
 		key = (i,round(float(ext),2))
 		if key in self._cloud_cache:
 			return self._cloud_cache[key]
@@ -227,8 +228,9 @@ class Dispatcher():
 						  'basis': 'calculator','limit': q['limit']}
 			else:
 				f = t * 10 ** (0.8 * ext)
-				out[b] = {'exptime': float(np.ceil(f)) if f <= self.exp_cap[i] else float(max(t,self.exp_cap[i])),'snr': None,
-						  'snr_target': e.get('snr_target'),'basis': 'factor','limit': None if f <= self.exp_cap[i] else 'cap'}
+				st = standard(f,getattr(self.tel,'standard_exptimes_s',None),self.exp_cap[i])   # a standard time, within the cap
+				out[b] = {'exptime': float(max(t,st)),'snr': None,'snr_target': e.get('snr_target'),'basis': 'factor',
+						  'limit': None if st >= f - 1e-6 else 'cap'}
 		self._cloud_cache[key] = out
 		return out
 

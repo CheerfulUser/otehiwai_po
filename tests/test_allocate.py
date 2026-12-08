@@ -44,3 +44,11 @@ def test_fink_stars_left_out_by_class_and_parallax_tns_typed_kept():
 	assert star_reason({'f:clf_cats_class': 11,'f:xm_gaiadr3_Plx': 0.1,'f:xm_gaiadr3_e_Plx': 0.2},ex) is None
 	assert star_reason({'f:clf_cats_class': 21,'f:xm_tns_type': 'SN Ia'},ex) is None
 	assert star_reason({'f:clf_cats_class': 'nan'},ex) is None
+
+
+def test_standard_exposure_times():
+	from otehiwai_po.exptime import standard
+	L = [1,2,5,10,20,30,60,120,180,300]
+	assert standard(13.2,L) == 20 and standard(20,L) == 20 and standard(130,L,hi=300) == 180
+	assert standard(130,L,hi=150) == 120   # the next step passes the trailing limit: the one below
+	assert standard(0.4,L) == 1 and standard(13.2,None) == 14
