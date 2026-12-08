@@ -1,7 +1,9 @@
 """
 Live dispatch (stage 2, the server at MJO): every `every` seconds reads the request pool, the live weather and
-cloud (conditions.live_conditions) and the executor's report, decides, and writes dispatch_<telescope>.json (the
-decision, the block, the conditions and the projected rest of the night) and appends to dispatch_<telescope>.jsonl.
+cloud (conditions.live_conditions) and the telescope's exposure results (otehiwai_po.results), decides, and writes the
+night's schedule <out>/<telescope>/<date>_<telescope>_schedule.json (the decision, the block, the conditions and the
+projected rest of the night; date the local date of the start of the night) and appends each decision to
+<work>/<date>_<telescope>_decisions.jsonl. Runner state is in <work>/state_<telescope>.json.
 The output is advice: nothing here commands a telescope. An executor reports progress in executor_<telescope>.json
 ({'id', 'status': 'running'|'done'|'aborted', 'n_exp', 'utc'}); without one a started block is taken as done at its
 planned end (advisory mode).
@@ -16,7 +18,7 @@ from .observatory import Telescope, load_config
 from .conditions import live_conditions, utc_seconds, last_exceeded_from_history, over_wind
 from .dispatch import Dispatcher, DAY
 from .history import History
-from .results import read_new
+from .results import read_new, obs_path
 from .request import positions
 from .observatory import separation
 import numpy as np
@@ -44,15 +46,17 @@ def write_json(path,obj):
 
 
 class Runner():
-	def __init__(self,telescope,pool_path,viewer,out,history=None,results=None):
+	def __init__(self,telescope,pool_path,viewer,out,history=None,results=None,work=None):
 		self.tel = Telescope(telescope)
 		self.cfg = load_config('programmes.json')
 		self.pool_path, self.viewer, self.out = pool_path, viewer, out
 		os.makedirs(out,exist_ok=True)
-		self.state_path = os.path.join(out,f'state_{self.tel.name}.json')
+		self.work = work or os.path.dirname(os.path.abspath(pool_path))   # state, decision log, executor file
+		self.state_path = os.path.join(self.work,f'state_{self.tel.name}.json')
 		self.history_path = history or os.path.join(out,'history.jsonl')   # observing record, shared by the telescopes
-		# exposure results the telescope writes (otehiwai_po.results); default beside the pool
-		self.results_dir = results or os.path.join(os.path.dirname(os.path.abspath(pool_path)),'results',self.tel.name)
+		# exposure results the telescope writes (otehiwai_po.results): <results>/<telescope>/<date>_<telescope>_obs.json
+		self.results_root = results or os.path.join(self.work,'observation')
+		self.seen_results = set()
 		self.cur_results = []    # results reported for the running block
 		self.exp_log = []        # tonight's reported exposures
 		self.dsp = None
@@ -109,6 +113,7 @@ class Runner():
 		d.done, d.last, d.used, d.log = s['done'],s['last'],s['used'],s['log']
 		d.progress = s.get('progress',{})
 		self.cur_results, self.exp_log = s.get('cur_results',[]), s.get('exp_log',[])
+		self.seen_results = set(s.get('seen_results',[]))
 		d.update_remaining()
 		d.pointing, d.filter = tuple(s['pointing']), s['filter']
 		self.current = s.get('current')
@@ -123,19 +128,20 @@ class Runner():
 		d = self.dsp
 		write_json(self.state_path,{'date': self.date,'done': d.done,'progress': d.progress,'last': d.last,'used': d.used,'log': d.log,
 									'pointing': list(d.pointing),'filter': d.filter,'current': self.current,
-									'last_exceeded': self.last,'cur_results': self.cur_results,'exp_log': self.exp_log})
+									'last_exceeded': self.last,'cur_results': self.cur_results,'exp_log': self.exp_log,
+									'seen_results': sorted(self.seen_results)})
 
 	def ingest(self,mjd):
 		"""New exposure results: tonight's log, the observing record, and the running block's results."""
-		for r in read_new(self.results_dir):
-			if r.get('telescope') != self.tel.name:
-				print(f"exposure result {r['source_file']} is for {r.get('telescope')}, not {self.tel.name}: ignored",flush=True)
-				continue
+		for r in read_new(self.results_path(),self.seen_results):
 			self.exp_log = (self.exp_log + [r])[-500:]
 			self.dsp.history.add({'kind': 'exposure','mjd': float(mjd),'telescope': self.tel.name,**{k: r.get(k) for k in
 								  ('block_id','exposure','status','reason','filter','exptime_s','start_utc','end_utc','file','metrics')}})
 			if self.current is not None and r['block_id'] == self.current['id']:
 				self.cur_results = [x for x in self.cur_results if x['exposure'] != r['exposure']] + [r]
+
+	def results_path(self):
+		return obs_path(self.results_root,self.tel.name,self.date)
 
 	def reported(self):
 		"""The running block's reported exposures: (number reported, number good, good open-shutter s, aborted)."""
@@ -162,7 +168,7 @@ class Runner():
 			if mjd > end + self.cfg['dispatch'].get('result_grace_s',600) / DAY:
 				return 'incomplete', n, ng, gs
 			return 'running'
-		p = os.path.join(self.out,f'executor_{self.tel.name}.json')
+		p = os.path.join(self.work,f'executor_{self.tel.name}.json')
 		if os.path.exists(p):
 			e = json.load(open(p))
 			if e.get('id') == c['id'] and e.get('status') in ('done','aborted'):
@@ -255,11 +261,12 @@ class Runner():
 			   'queue': [dict(q,start_utc=iso(q['start_mjd']),end_utc=iso(q['end_mjd']),setup=self.describe(ids[q['id']],q['start_mjd']),
 							  jumped_utc=self.jumped.get(q['id']))
 						 for q in queue if q['id'] in ids],
-			   'tonight': d.log,'used_s': d.used,'exposure_results': self.exp_log[-200:],'results_dir': self.results_dir,'pool_built_utc': iso(self.pool_mjd),
+			   'tonight': d.log,'used_s': d.used,'exposure_results': self.exp_log[-200:],'results_file': self.results_path(),'night': self.date,'pool_built_utc': iso(self.pool_mjd),
 			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
 							  if self.tel.name in v.get('telescopes',[])}}
-		write_json(os.path.join(self.out,f'dispatch_{self.tel.name}.json'),out)
-		with open(os.path.join(self.out,f'dispatch_{self.tel.name}.jsonl'),'a') as f:
+		os.makedirs(os.path.join(self.out,self.tel.name),exist_ok=True)
+		write_json(os.path.join(self.out,self.tel.name,f'{self.date}_{self.tel.name}_schedule.json'),out)
+		with open(os.path.join(self.work,f'{self.date}_{self.tel.name}_decisions.jsonl'),'a') as f:
 			f.write(json.dumps({k: out[k] for k in ('utc','action','reason')} | {'block': self.current and self.current['id']}) + '\n')
 		self.save()
 		return out
@@ -306,10 +313,11 @@ def main():
 	ap.add_argument('--viewer',required=True)
 	ap.add_argument('--out',required=True)
 	ap.add_argument('--history',help='observing record (JSON lines); default <out>/history.jsonl')
-	ap.add_argument('--results',help='folder the telescope writes exposure results into (otehiwai_po.results); default <pool folder>/results/<telescope>')
+	ap.add_argument('--results',help='root of the exposure results (otehiwai_po.results): <results>/<telescope>/<date>_<telescope>_obs.json; default <work>/observation')
+	ap.add_argument('--work',help='folder for the runner state, decision log and executor file; default the pool folder')
 	ap.add_argument('--every',type=float,default=0,help='seconds between decisions; 0 runs once')
 	a = ap.parse_args()
-	r = Runner(a.telescope,a.pool,a.viewer,a.out,a.history,a.results)
+	r = Runner(a.telescope,a.pool,a.viewer,a.out,a.history,a.results,a.work)
 	while True:
 		t = time.time()
 		o = r.step()

@@ -4,20 +4,24 @@ from otehiwai_po.request import make_request
 from otehiwai_po.dispatch import Dispatcher
 from otehiwai_po.conditions import Conditions
 from otehiwai_po.history import History
-from otehiwai_po.results import write_result, read_new
+from otehiwai_po.results import write_result, read_new, obs_path
 
 TEL = Telescope('moa')
 M0, M1 = night_bounds(TEL,'2026-11-30')
 
 
-def test_results_are_read_once_and_bad_files_rejected(tmp_path):
-	d = str(tmp_path)
-	write_result(d,'moa','look:A',1,'good',filter='R',exptime_s=60,metrics={'fwhm_arcsec': 2.1})
-	(tmp_path / 'junk.json').write_text(json.dumps({'status': 'good'}))
-	rs = read_new(d)
-	assert len(rs) == 1 and rs[0]['metrics']['fwhm_arcsec'] == 2.1
-	assert read_new(d) == []
-	assert (tmp_path / 'rejected' / 'junk.json').exists()
+def test_nightly_file_appended_and_read_once(tmp_path):
+	root = str(tmp_path)
+	p = write_result(root,'moa','look:A',1,'good',filter='R',exptime_s=60,metrics={'fwhm_arcsec': 2.1},date='2026-12-08')
+	assert p == obs_path(root,'moa','2026-12-08') and p.endswith('moa/2026-12-08_moa_obs.json')
+	seen = set()
+	assert len(read_new(p,seen)) == 1 and read_new(p,seen) == []
+	write_result(root,'moa','look:A',2,'bad',reason='cloud',date='2026-12-08')
+	d = json.load(open(p))
+	d['exposures'].append({'status': 'good'})   # invalid entry: skipped
+	json.dump(d,open(p,'w'))
+	new = read_new(p,seen)
+	assert [r['exposure'] for r in new] == [2] and len(json.load(open(p))['exposures']) == 3
 
 
 def test_reported_good_time_is_charged_exactly():
