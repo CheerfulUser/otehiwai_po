@@ -27,6 +27,7 @@ The folder belongs to group physastr and is group-writable. Copies in `schedules
 3. **Dispatch**, every 30 s per telescope (cron: `run_scheduler.sh run <telescope>`; code `otehiwai_po.run`).
    - Inputs: the pool, weather, cloud and this night's observation results.
    - It decides what the telescope should do now, under the operating limits: altitude, Moon, Sun, wind, humidity and rain, with a stand-down of 5 min after wind and 30 min after rain.
+   - **Cloud:** a target is observable while the cloud extinction on its line of sight is at most `max_extinction_mag`, which is 0.75 mag for now. Thin cloud is therefore allowed, and the block's exposures are lengthened to keep their S/N. A running block is aborted when its line of sight goes over the limit.
    - It plans the rest of the night for a clear sky.
    - Output: the schedule file, `whetu:/home/users/rri38/html/mjo_monitor/schedule/<telescope>/<date>_<telescope>_schedule.json`, which the site monitor shows. Decisions are logged in `scheduler/live/<date>_<telescope>_decisions.jsonl`.
 4. **Sync to this folder**, every minute (cron: `mjo_feeds/sync_observatory.sh`). The site's `schedule/` is copied into `observatory/schedules/`.
@@ -74,7 +75,8 @@ One JSON object, rewritten every 30 s. Times are ISO UTC (`2026-12-08T09:40:12Z`
 | `name`, `programme`, `priority` | Target name, programme key, and priority (0 = target of opportunity) |
 | `start_utc`, `end_utc` | When the block started and when it should end (set-up, exposures and readouts) |
 | `overhead_s`, `duration_s` | Slew and filter change (s); exposures and readouts (s) |
-| `exposures` | The exposures **still to take**, in order, as `[filter, exposure time (s)]`. Number the results 1, 2, ... in this order |
+| `exposures` | The exposures **still to take**, in order, as `[filter, exposure time (s)]`. Number the results 1, 2, ... in this order. Under thin cloud these times are already lengthened (`exp_scale`). Use them, not the clear-sky times in `setup.exposures` |
+| `cloud_ext_mag`, `exp_scale` | Cloud extinction on the target when the block started (mag), and the factor its exposure times were lengthened by to keep their S/N: 10^(0.8 × extinction), up to the telescope's longest exposure or a moving target's trailing limit |
 | `pointing`, `pointing_hms` | Field centre `[RA, Dec]` (deg, and as text) when the block also `covers` other targets in the same field |
 | `covers`, `covers_names` | Ids and names of other targets inside the same field |
 | `alt`, `az` | Altitude and azimuth at the start (deg; azimuth from north through east) |
