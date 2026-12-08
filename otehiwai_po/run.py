@@ -19,6 +19,7 @@ from .conditions import live_conditions, utc_seconds, last_exceeded_from_history
 from .dispatch import Dispatcher, DAY
 from .history import History
 from .results import read_new, obs_path
+from .links import links
 from .request import positions
 from .observatory import separation
 import numpy as np
@@ -212,7 +213,7 @@ class Runner():
 			   'ra_deg': ra,'dec_deg': dec,'ra_hms': rah,'dec_dms': decd,'equinox': 'J2000','moving': 'track' in r,
 			   'magnitude': r.get('magnitude'),'exposures': r['exposures'],'n_exp': int(d.n_exp[i]),
 			   'exp_done': int(d.p[i]),'duration_s': float(d.dur[i]),'visits_left': int(d.remaining(r)),
-			   'cadence_s': r.get('cadence_s'),'allocation': r.get('allocation')}
+			   'cadence_s': r.get('cadence_s'),'allocation': r.get('allocation'),'source': r.get('source'),'links': links(r)}
 		if 'track' in r:   # rates on the sky ("/min, RA including cos Dec) over the next 10 min
 			ra1, dec1 = (float(x[0]) for x in positions(r,[mjd + 10 / 1440]))
 			out['rate_ra_arcsec_min'] = ((ra1 - ra + 180) % 360 - 180) * np.cos(np.radians(dec)) * 3600 / 10

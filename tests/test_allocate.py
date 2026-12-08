@@ -26,3 +26,11 @@ def test_windshield_raises_the_bc_limit_and_allocation_follows_visibility():
 	assert where['Low'][0] == 'moa' and 'bc cannot observe it tonight' in where['Low'][1]
 	short = {r['name']: r['allocation']['reason_short'] for q in p.values() for r in q['requests']}
 	assert short == {'High': 'bright enough for B&C','Low': 'MOA only'}
+
+
+def test_source_links():
+	from otehiwai_po.links import links
+	assert links({'programme': 'neo','name': 'RdSH527 (revisit)'})[1]['url'] == 'https://cneos.jpl.nasa.gov/scout/#/object/RdSH527'
+	assert links({'programme': 'fink','name': 'LSST 170046118645727258'})[0]['url'] == 'https://lsst.fink-portal.org/170046118645727258'
+	assert 'sstr=C/2022%20E3' in links({'programme': 'look','name': 'C/2022 E3'})[0]['url']
+	assert links({'programme': 'inbox','name': 'X'}) == []
