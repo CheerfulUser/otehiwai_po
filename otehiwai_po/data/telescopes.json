@@ -117,7 +117,8 @@
    "max_exptime_s": 300,
    "max_exptime_source": "Ryan Ridden, 2026-12-04: 'MOA needs 5 min exposures to get any reasonable depth'; 300 s is the longest exposure (tracking), the time per exposure now comes from the detector model at the programme's target S/N (exptime.plan, Ryan 2026-12-08: 'all exposure times should be informed, no fixed values'). Moving targets need non-sidereal tracking (not yet measured): requests are flagged.",
    "min_exptime_s": 5,
-   "min_exptime_source": "Shortest science exposure in the MOA archive 2020-2026 (5 s, e.g. A3515 OrionNebula); 1 s darks exist"
+   "min_exptime_source": "Shortest science exposure in the MOA archive 2020-2026 (5 s, e.g. A3515 OrionNebula); 1 s darks exist",
+   "short_name": "MOA"
   },
   "bc": {
    "name": "0.6 m Boller & Chivens with Octans (FLI, 2048 x 2048)",
@@ -232,7 +233,8 @@
     "min_alt_deg_up": 40.0,
     "source": "Ryan Ridden, 2026-12-08: 'the b&c has a high windshield that when up reduces the minimum altitude to 40deg above horizon. the windshield will be automated eventially to raise and lower but for now assume it is up'",
     "note": "While state is 'up' the telescope's minimum altitude is min_alt_deg_up for every request (targets of opportunity included); 'down' restores min_alt_deg. To be driven by the windshield's automation."
-   }
+   },
+   "short_name": "B&C"
   }
  }
 }

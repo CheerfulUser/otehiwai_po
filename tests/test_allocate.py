@@ -24,3 +24,5 @@ def test_windshield_raises_the_bc_limit_and_allocation_follows_visibility():
 	where = {r['name']: (t,r['allocation']['reason']) for t, q in p.items() for r in q['requests']}
 	assert where['High'][0] == 'bc'
 	assert where['Low'][0] == 'moa' and 'bc cannot observe it tonight' in where['Low'][1]
+	short = {r['name']: r['allocation']['reason_short'] for q in p.values() for r in q['requests']}
+	assert short == {'High': 'bright enough for B&C','Low': 'MOA only'}
