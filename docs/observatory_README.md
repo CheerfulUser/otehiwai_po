@@ -6,6 +6,7 @@
 |---|---|---|---|
 | `schedules/<telescope>/<date>_<telescope>_schedule.json` | The scheduler's advice for the telescope: what to observe now and the plan for the rest of the night | The scheduler (copied here every minute) | Observing computers, observers |
 | `observations/<telescope>/<date>_<telescope>_obs.json` | The result of every exposure taken | The observing computer | The scheduler (every 30 s) |
+| `status/<telescope>/<date>_<telescope>_status.json` | The telescope's live position and state: the latest only, overwritten | The telescope's control or observing computer | The site monitor (the telescope beam), via a copy every 5 s |
 
 `<telescope>` is `moa` or `bc`. `<date>` is the **local date of the start of the night**: the night of 8-9 December 2026 is `2026-12-08` all night, including after midnight. The rule is the UTC time plus (longitude / 15 − 12) hours, so the date changes at 00:38 UTC (13:38 NZDT).
 
@@ -35,6 +36,10 @@ The folder belongs to group physastr and is group-writable. Copies in `schedules
 6. **Results.** After each exposure, the observing computer appends its result to `observations/<telescope>/<date>_<telescope>_obs.json`. The format is below.
 7. **The scheduler reads the results** every 30 s, directly from this folder. Good exposures count toward the visit and toward the programme's time; only good exposures are charged. Bad exposures are queued again. The block ends when every exposure has been reported, when one reports `aborted`, or 10 min after its planned end.
 8. **Sync to the site**, every minute (`sync_observatory.sh`). `observatory/observations/` is copied to `whetu:/home/users/rri38/html/mjo_monitor/observations/`. The schedule page lists the results of the running block.
+9. **Live status**, throughout. The telescope overwrites its status file with its position and state as often as it likes; every few seconds is ideal. `sync_observatory.sh` copies `observatory/status/` to the site's `status/` every 5 s, and the site monitor draws the telescope's beam from it.
+   - Older than 2 min: shown as stale.
+   - Older than 1 h: not drawn.
+   - A telescope with its own feed in the site's `telescope_state.json` uses that instead.
 
 The site monitor shows each telescope's schedule at `https://spcs.canterbury.ac.nz/~rri38/mjo_monitor/schedule.html?tel=moa` (or `?tel=bc`), and from the "Dynamic schedule" button in each telescope's panel.
 
@@ -149,6 +154,27 @@ What the scheduler does with results:
 - Bad exposures are taken again in a later block.
 - An `aborted` result ends the block at once.
 - Results for a block other than the running one are recorded, but do not change the running block.
+
+## Status file format (what the telescope writes)
+
+One file per telescope per night, `status/<telescope>/<date>_<telescope>_status.json`, holding the latest state only. Rewrite it whole each time: write `<file>.tmp`, then rename it over `<file>`.
+
+```json
+{"telescope": "moa", "utc": "2026-12-08T10:02:25Z", "alt_deg": 55.0, "az_deg": 120.0,
+ "ra_deg": 9.45, "dec_deg": -44.02, "status": "tracking", "shutter": "open", "condition": "nominal",
+ "current_target": "ELAIS-S1 DDF", "block_id": "lsst_shadow:ELAIS-S1 DDF", "filter": "R", "exposing": true}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `utc` | Yes | When this state was read (ISO UTC). The site judges staleness from it |
+| `alt_deg`, `az_deg` | Yes | Where the telescope points (deg; azimuth from north through east). The beam is drawn along this |
+| `status` | No | Free text shown in the site's telescope list, for example `tracking`, `slewing`, `parked`, `idle`. A status containing `closed` hides the beam |
+| `shutter` | No | `open` or `closed`. Draws the dome slit; without it, open unless closed |
+| `condition` | No | `nominal`, `weather` (closed for weather) or `fault` (the beam is drawn through the terrain and flagged) |
+| `closure_reason` | No | With `condition: weather`, the reason(s), for example `["wind"]` |
+| `current_target`, `block_id` | No | What it is observing (`block_id` as in the schedule) |
+| `ra_deg`, `dec_deg`, `filter`, `exposing` | No | Pointing (J2000), filter in the beam, whether the shutter is open for an exposure |
 
 ## Example: one MOA target, from schedule to result
 
