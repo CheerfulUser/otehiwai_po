@@ -165,3 +165,58 @@ def test_simulated_stream_kept_apart_from_the_real_one(tmp_path):
 	assert outs['sim']['stream'] == 'sim' and outs['real']['stream'] == 'real'
 	assert (tmp_path / 'web' / 'moa' / 'sim' / '2026-11-30_moa_schedule.json').exists() and (tmp_path / 'web' / 'moa' / '2026-11-30_moa_schedule.json').exists()
 
+
+
+def _runner_with_two_targets(tmp_path):
+	"""A MOA runner with two queued targets, A first, and clear calm weather written for any time."""
+	from datetime import datetime, timezone
+	from astropy.time import Time
+	from otehiwai_po.run import Runner
+	reqs = [make_request('look','A',[{'filter': 'R','exptime': 60,'count': 2}],2,ra=60.0,dec=-60.0),
+			make_request('look','B',[{'filter': 'R','exptime': 30,'count': 2}],5,ra=75.0,dec=-62.0)]
+	json.dump({'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': reqs,'errors': {}},open(tmp_path / 'pool_moa.json','w'))
+	r = Runner('moa',str(tmp_path / 'pool_moa.json'),str(tmp_path),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'))
+
+	def at(mjd,status=None):
+		t = Time(mjd,format='mjd')
+		stamp = datetime.fromtimestamp(t.unix,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+		json.dump({'updated_utc': stamp,'wind_speed_kmh': 5,'wind_gust_kmh': 8,'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(tmp_path / 'weather_state.json','w'))
+		if status is not None:   # the telescope's live status
+			(tmp_path / 'status' / 'moa').mkdir(parents=True,exist_ok=True)
+			json.dump(dict(status,utc=stamp),open(tmp_path / 'status' / 'moa' / '2026-11-30_moa_status.json','w'))
+		return r.step(t.unix)
+	return r, reqs, at
+
+
+def _iso(mjd):
+	from astropy.time import Time
+	return Time(mjd,format='mjd').isot[:19] + 'Z'
+
+
+def test_block_observed_out_of_sequence_leaves_the_queue(tmp_path):
+	r, (a, b), at = _runner_with_two_targets(tmp_path)
+	t = M0 + 0.1
+	at(t)
+	assert at(t + 30 / 86400)['block']['id'] == a['id']   # the scheduler's pick runs
+	for k in (1,2):   # the telescope observes B instead, both exposures good
+		write_result(str(tmp_path / 'obs'),'moa',b['id'],k,'good',exptime_s=30,start_utc=_iso(t + (60 + 40 * k) / 86400),
+					 end_utc=_iso(t + (90 + 40 * k) / 86400),date='2026-11-30')
+	o = at(t + 300 / 86400)
+	assert b['id'] not in [q['id'] for q in o['queue']]   # out of the queue
+	done = [e for e in o['tonight'] if e['id'] == b['id']]
+	assert done and done[0]['status'] == 'done' and done[0]['n_good'] == 2   # and into Completed
+	assert not r.loose
+
+
+def test_current_target_follows_the_telescope(tmp_path):
+	r, (a, b), at = _runner_with_two_targets(tmp_path)
+	t = M0 + 0.1
+	at(t)
+	assert at(t + 30 / 86400)['block']['id'] == a['id']
+	o = at(t + 60 / 86400,status={'block_id': b['id'],'current_target': b['name'],'status': 'tracking','exposing': True,'shutter': 'open'})
+	assert o['block']['id'] == b['id'] and o['telescope']['block_id'] == b['id']   # the current target is what the telescope does
+	assert a['id'] not in [e['id'] for e in o['tonight']]   # A was never taken up: not booked
+	for k in (1,2):
+		write_result(str(tmp_path / 'obs'),'moa',b['id'],k,'good',exptime_s=30,date='2026-11-30')
+	o = at(t + 200 / 86400,status={'block_id': None,'status': 'tracking','exposing': False,'shutter': 'open'})
+	assert [e['status'] for e in o['tonight'] if e['id'] == b['id']] == ['done'] and b['id'] not in [q['id'] for q in o['queue']]

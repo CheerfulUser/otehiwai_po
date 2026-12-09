@@ -120,6 +120,8 @@ class Runner():
 		# exposure results the telescope writes (otehiwai_po.results): <results>/<telescope>/<date>_<telescope>_obs.json
 		self.results_root = results or os.path.join(self.work,'observation')
 		self.seen_results = set()
+		self.loose = {}          # reports of queued blocks other than the running one, by block id, until the block is booked
+		self.tel_state = None    # the telescope's live status this step (telemetry), or None
 		self.cur_results = []    # results reported for the running block
 		self.cur_samples = []    # the conditions on the running block at each step (alt, cloud on target, weather, Moon)
 		self.exp_log = []        # tonight's reported exposures
@@ -187,6 +189,7 @@ class Runner():
 			self.flats = {'dawn': self.flats}
 		self.dome = s.get('dome') or self.dome
 		self.seen_results = set(s.get('seen_results',[]))
+		self.loose = s.get('loose_results',{})
 		d.update_remaining()
 		d.pointing, d.filter = tuple(s['pointing']), s['filter']
 		self.current = s.get('current')
@@ -202,7 +205,7 @@ class Runner():
 		write_json(self.state_path,{'date': self.date,'done': d.done,'progress': d.progress,'last': d.last,'used': d.used,'log': d.log,
 									'pointing': list(d.pointing),'filter': d.filter,'current': self.current,
 									'last_exceeded': self.last,'cur_results': self.cur_results,'cur_samples': self.cur_samples,'calib': self.calib,'flats': self.flats,'dome': self.dome,'exp_log': self.exp_log,
-									'seen_results': sorted(self.seen_results)})
+									'seen_results': sorted(self.seen_results),'loose_results': self.loose})
 
 	def sample(self,mjd,cond):
 		"""The conditions on the running block now, kept for the block's record: the target's altitude, azimuth and airmass,
@@ -552,6 +555,8 @@ class Runner():
 								  ('block_id','exposure','status','reason','filter','exptime_s','start_utc','end_utc','file','metrics')}})
 			if self.current is not None and r['block_id'] == self.current['id']:
 				self.cur_results = [x for x in self.cur_results if x['exposure'] != r['exposure']] + [r]
+			elif r['block_id'] in {q['id'] for q in self.dsp.requests}:   # a queued block observed out of sequence
+				self.loose[r['block_id']] = [x for x in self.loose.get(r['block_id'],[]) if x['exposure'] != r['exposure']] + [r]
 			self.book_unscheduled(r,mjd)
 
 	def book_unscheduled(self,r,mjd):
@@ -571,6 +576,81 @@ class Runner():
 		d.history.add({'kind': 'block','mjd': float(mjd),'start_mjd': float(mjd),'telescope': self.tel.name,'programme': prog,
 					   'key': str(r['block_id']),'id': str(r['block_id']),'name': str(r['block_id']).split(':',1)[-1],
 					   'status': r['status'],'n_exp': 1,'n_good': int(good),'open_s': t,'elapsed_s': float(r.get('exptime_s') or 0)})
+
+	def adopt(self,j,mjd):
+		"""Request j as a running block, as the telescope (or its reports) shows it: started at its first report, else now,
+		with the request's remaining exposures."""
+		d, r = self.dsp, self.dsp.requests[j]
+		try:
+			k = d.grid.index(mjd)
+			alt, az = float(d.alt[j,k]), float(d.az[j,k])
+		except (IndexError,ValueError):
+			alt, az = d.pointing
+		starts = [Time(x['start_utc']).mjd for x in self.loose.get(r['id'],[]) if x.get('start_utc')]
+		return {'covers': [],'pointing': [None,None],'i': j,'id': r['id'],'name': r['name'],'programme': r['programme'],
+				'priority': int(r['priority']),'start_mjd': min(starts + [mjd]),'overhead_s': 0.0,'duration_s': float(d.dur[j]),
+				'exposures': [list(e) for e in d.exps[j][d.p[j]:]],'cloud_ext_mag': 0.0,'exp_scale': 1.0,'cloud_plan': None,
+				'alt': alt,'az': az,'p_clear': 1.0,'urgency': 0.0,'confirmed': True,'adopted': True}
+
+	def book(self,blk,results,mjd,status,reason=None):
+		"""Book a block from the telescope's reports: its exposures, good ones and good open-shutter time, ended at its last
+		report (else now), into tonight's record with what the page shows of it."""
+		times = {i + 1: e[1] for i, e in enumerate(blk['exposures'])}
+		good = [x for x in results if x['status'] == 'good']
+		good_s = sum(float(x.get('exptime_s') or times.get(x['exposure'],0)) for x in good)
+		ends = [Time(x['end_utc']).mjd for x in results if x.get('end_utc')]
+		keep = self.current, self.cur_results, self.cur_samples
+		self.current, self.cur_results, self.cur_samples = blk, list(results), []
+		self.dsp.record(blk,max(ends) if ends else mjd,len(results),status,n_good=len(good),good_s=good_s)
+		self.finish(reason)
+		self.current, self.cur_results, self.cur_samples = keep
+
+	def follow_telescope(self,now_s,mjd):
+		"""
+		The telescope's live status (telemetry) decides the running block: a queued block it reports working on becomes the
+		current target whatever the scheduler advised. A block the scheduler started that the telescope never took up is
+		dropped unbooked; one it worked on is booked with what it reported, as interrupted.
+		"""
+		st = self.tel_state = self.telemetry(now_s)
+		bid = (st or {}).get('block_id')
+		if not bid:
+			return
+		d, c = self.dsp, self.current
+		ids = {r['id']: i for i, r in enumerate(d.requests)}
+		if c is not None and c['id'] == bid:
+			c['confirmed'] = True
+			return
+		if bid not in ids:
+			return
+		if c is not None and (c.get('confirmed') or self.cur_results):
+			self.book(c,self.cur_results,mjd,'interrupted',f"the telescope moved to {d.requests[ids[bid]]['name']}")
+		self.current = self.adopt(ids[bid],mjd)
+		self.cur_results, self.cur_samples = self.loose.pop(bid,[]), []
+
+	def book_loose(self,mjd):
+		"""Queued blocks observed out of sequence: booked once every remaining exposure is reported (done) or one is aborted,
+		or as incomplete when no report came for result_grace_s; booked, they leave the queue for Completed or Failed."""
+		d = self.dsp
+		ids = {r['id']: i for i, r in enumerate(d.requests)}
+		grace = self.cfg['dispatch'].get('result_grace_s',600) / DAY
+		for bid in list(self.loose):
+			rs, j = self.loose[bid], ids.get(bid)
+			if j is None or not rs:
+				del self.loose[bid]
+				continue
+			blk = self.adopt(j,mjd)
+			ends = [Time(x['end_utc']).mjd for x in rs if x.get('end_utc')]
+			if any(x['status'] == 'aborted' for x in rs):
+				status = 'aborted'
+			elif len(rs) >= len(blk['exposures']):
+				status = 'done'
+			elif ends and mjd > max(ends) + grace and (self.tel_state or {}).get('block_id') != bid:
+				status = 'incomplete'
+			else:
+				continue
+			why = next((x.get('reason') or 'aborted by the telescope' for x in rs if x['status'] == 'aborted'),None)
+			self.book(blk,rs,mjd,status,why or ('observed out of sequence' if status == 'done' else 'no further reports'))
+			del self.loose[bid]
 
 	def results_path(self):
 		return obs_path(self.results_root,self.tel.name,self.date,self.source)
@@ -597,7 +677,8 @@ class Runner():
 				return 'aborted', n, ng, gs
 			if n >= len(c['exposures']):
 				return 'done', n, ng, gs
-			if mjd > end + self.cfg['dispatch'].get('result_grace_s',600) / DAY:
+			on = (self.tel_state or {}).get('block_id') == c['id']
+			if mjd > end + self.cfg['dispatch'].get('result_grace_s',600) / DAY and not on:
 				return 'incomplete', n, ng, gs
 			return 'running'
 		p = os.path.join(self.work,f'executor_{self.tag}.json')
@@ -607,6 +688,10 @@ class Runner():
 				return e['status'], int(e.get('n_exp',0)), None, None
 			if e.get('id') == c['id']:
 				return 'running'
+		if self.tel_state is not None:   # live telemetry: the telescope's own state, never the planned end
+			if self.tel_state.get('block_id') == c['id'] or mjd <= end + self.cfg['dispatch'].get('result_grace_s',600) / DAY:
+				return 'running'
+			return ('incomplete' if c.get('confirmed') else 'not started'), 0, 0, 0.0
 		return ('done',len(c['exposures']),None,None) if mjd >= end else 'running'
 
 	def describe(self,i,mjd):
@@ -693,16 +778,21 @@ class Runner():
 							   clear=d.clear,last=self.last,standdown=standdowns(self.cfg))
 		self.ingest(mjd)
 		self.others_done()
+		self.follow_telescope(now_s,mjd)
+		self.book_loose(mjd)
 		if self.current is not None:
 			self.sample(mjd,cond)
 			st = self.executor(mjd)
 			if st != 'running':
 				d.record(self.current,mjd,st[1],st[0],n_good=st[2],good_s=st[3])
-				why = next((r.get('reason') or 'aborted by the telescope' for r in self.cur_results if r['status'] == 'aborted'),None) if st[0] == 'aborted' else None
+				why = next((r.get('reason') or 'aborted by the telescope' for r in self.cur_results if r['status'] == 'aborted'),None) if st[0] == 'aborted' else \
+					  'not taken up by the telescope' if st[0] == 'not started' else None
 				self.finish(why)
 				self.current, self.cur_results = None, []
 		dec = d.decide(mjd,cond,self.current)
-		if dec['action'] in ('close','abort','interrupt') and self.current is not None:
+		# while the telescope reports working on the running block, the decision is advice: the block ends on its reports
+		on = self.current is not None and (self.tel_state or {}).get('block_id') == self.current['id']
+		if dec['action'] in ('close','abort','interrupt') and self.current is not None and not on:
 			if self.cur_results:   # what the telescope reported, else the exposures the planned times allow
 				n, ng, gs, _ = self.reported()
 				d.record(self.current,mjd,n,'aborted',n_good=ng,good_s=gs)
@@ -714,7 +804,7 @@ class Runner():
 		self.dome_update(now_s,mjd)
 		if dec['action'] in ('start','interrupt') and not self.dome_open():
 			dec = {'action': 'idle','reason': f"the dome opens first for {dec['name']}",'hold': dec['name']}   # started once it is open
-		if dec['action'] in ('start','interrupt'):
+		if dec['action'] in ('start','interrupt') and not on:
 			self.current = {k: v for k, v in dec.items() if k not in ('action','reason')}
 			self.cur_results, self.cur_samples = [], []
 			self.sample(mjd,cond)
@@ -772,6 +862,7 @@ class Runner():
 						 for q in queue if q['id'] in ids],
 			   'tonight': d.log,'used_s': d.used,'exposure_results': self.exp_log[-200:],'results_file': self.results_path(),'night': self.date,'pool_built_utc': iso(self.pool_mjd),
 			   'targets': self.target_index(mjd),'calibration': calib,'flats': flats,'dome': self.dome,'dome_plan': dome_plan,'stream': self.source or 'real',
+			   'telescope': {k: self.tel_state.get(k) for k in ('utc','status','block_id','current_target','exposing','shutter','filter','alt_deg','az_deg')} if self.tel_state else None,
 			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
 							  if self.tel.name in v.get('telescopes',[])}}
 		folder = os.path.join(self.out,self.tel.name,*(['sim'] if self.source == 'sim' else []))
