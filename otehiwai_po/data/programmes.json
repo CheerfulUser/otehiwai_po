@@ -23,8 +23,8 @@
    "min_score": null,
    "max_not_seen_days": 2.0,
    "selection_note": "min_score (digest2) null takes every listed object; max_not_seen_days is a placeholder to set",
-   "ephemeris": "none",
-   "ephemeris_note": "'none': point at the listed position (0.1 min RA, 1 arcmin Dec; the field is 1.5 deg); 'scout': JPL Scout ephemeris from site 474 where available",
+   "ephemeris": "scout",
+   "ephemeris_note": "'scout': JPL Scout ephemeris from site 474, refreshed hourly per object (ephemeris_poll_s), giving the object's track (its real position at any time, and its sky rate for the trailing limit); 'none': the listed position. Was 'none' (written for MOA's 1.5 deg field); set to 'scout' 2026-12-09 after the B&C (23' field) missed C46XY11 at a 25 min old listed position (Ryan Ridden: 'constantly update the real sky position of neos and ssos').",
    "snr": 3,
    "snr_note": "Target S/N per exposure for the NEOCP astrometry: requirements doc 'astrometry to r = 21 (S/N 3)'; exposures from the detector model (exptime.plan) within the 300 s cap and the trailing limit; S/N target accepted by Ryan Ridden, 2026-12-08",
    "weight": 1.0,
@@ -53,7 +53,8 @@
     "moa"
    ],
    "uncertainty_note": "Ryan Ridden, 2026-12-08: 'the 3sig error region should fall within the detector with some margin', then 'if uncertainty grows past the bc range move it to moa'. JPL Scout's 1-sigma plane-of-sky uncertainty, interpolated to the time a block started now would end and the next pool rebuild (now + block_s + unc_lookahead_s, the pool's 5-min cron interval): an object is offered to a telescope only if 3 sigma <= half the side of its field (square of fov_deg2) - field_margin_deg (MOA 41.3 arcmin, B&C 11.3 arcmin), so it moves from the B&C to MOA at the first rebuild after it outgrows the B&C, and is dropped when it outgrows MOA. Objects without a Scout uncertainty go to unknown_unc_telescopes only (MOA).",
-   "unc_lookahead_s": 300
+   "unc_lookahead_s": 300,
+   "ephemeris_poll_s": 3600
   },
   "look": {
    "name": "Active small bodies (LOOK)",

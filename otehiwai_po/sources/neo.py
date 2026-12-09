@@ -161,7 +161,7 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None,rows=Non
 					continue
 		track = None
 		if cfg.get('ephemeris') == 'scout':
-			track = cached(cache_dir,f"scout_eph_{o['name']}",cfg['poll_s'],lambda: fetch_ephemeris(o['name'],telescope.mpc_code,t0,night_mjd1) or {}) or None
+			track = cached(cache_dir,f"scout_eph_{o['name']}",cfg.get('ephemeris_poll_s',cfg['poll_s']),lambda: fetch_ephemeris(o['name'],telescope.mpc_code,t0,night_mjd1) or {}) or None
 		rate = track_rate(track,t0) if track else o.get('rate')   # the NEOCP list gives none: the Scout track's
 		exps = exposures(telescope,bands_for(cfg,telescope),o['V'],snr_for(cfg,telescope),block_s=cfg['block_s'],rate=rate)
 		longest = max((e['exptime'] for e in exps),default=0)
