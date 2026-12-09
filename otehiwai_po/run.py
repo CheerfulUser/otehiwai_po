@@ -15,7 +15,7 @@ import os
 import time
 from astropy.time import Time
 from .observatory import Telescope, load_config
-from .conditions import live_conditions, utc_seconds, last_exceeded_from_history, over_wind
+from .conditions import Conditions, live_conditions, utc_seconds, last_exceeded_from_history, over_wind
 from .dispatch import Dispatcher, DAY
 from .history import History
 from .results import read_new, obs_path
@@ -112,6 +112,8 @@ class Runner():
 		# a simulated stream keeps its state, decisions, schedule and observing record apart from the real one
 		self.source = source
 		self.tag = f'{self.tel.name}_sim' if source == 'sim' else self.tel.name
+		# weather protocols: always on for the real stream; the simulated stream follows dispatch sim_weather_warnings
+		self.weather_warnings = not (source == 'sim' and self.cfg['dispatch'].get('sim_weather_warnings',True) is False)
 		self.state_path = os.path.join(self.work,f'state_{self.tag}.json')
 		self.history_path = history or os.path.join(out,'history.jsonl')   # observing record, shared by the telescopes
 		if source == 'sim':
@@ -776,6 +778,8 @@ class Runner():
 		self.update_last(now_s)
 		cond = live_conditions(self.viewer,self.tel.closure,now_s,**{k: self.cfg['dispatch'][k] for k in ('weather_max_age_s','sky_max_age_s')},
 							   clear=d.clear,last=self.last,standdown=standdowns(self.cfg))
+		if not self.weather_warnings:   # simulated stream with weather warnings off: the weather never closes it (cloud still counts)
+			cond = Conditions(True,[],cond.sky,cond.weather,cond.utc_s)
 		self.ingest(mjd)
 		self.others_done()
 		self.follow_telescope(now_s,mjd)
@@ -861,7 +865,7 @@ class Runner():
 							  jumped_utc=self.jumped.get(q['id']))
 						 for q in queue if q['id'] in ids],
 			   'tonight': d.log,'used_s': d.used,'exposure_results': self.exp_log[-200:],'results_file': self.results_path(),'night': self.date,'pool_built_utc': iso(self.pool_mjd),
-			   'targets': self.target_index(mjd),'calibration': calib,'flats': flats,'dome': self.dome,'dome_plan': dome_plan,'stream': self.source or 'real',
+			   'targets': self.target_index(mjd),'calibration': calib,'flats': flats,'dome': self.dome,'dome_plan': dome_plan,'stream': self.source or 'real','weather_warnings': self.weather_warnings,
 			   'telescope': {k: self.tel_state.get(k) for k in ('utc','status','block_id','current_target','exposing','shutter','filter','alt_deg','az_deg')} if self.tel_state else None,
 			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
 							  if self.tel.name in v.get('telescopes',[])}}

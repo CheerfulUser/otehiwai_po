@@ -220,3 +220,24 @@ def test_current_target_follows_the_telescope(tmp_path):
 		write_result(str(tmp_path / 'obs'),'moa',b['id'],k,'good',exptime_s=30,date='2026-11-30')
 	o = at(t + 200 / 86400,status={'block_id': None,'status': 'tracking','exposing': False,'shutter': 'open'})
 	assert [e['status'] for e in o['tonight'] if e['id'] == b['id']] == ['done'] and b['id'] not in [q['id'] for q in o['queue']]
+
+
+def test_weather_warnings_off_only_on_the_simulated_stream(tmp_path):
+	from datetime import datetime, timezone
+	from astropy.time import Time
+	from otehiwai_po.observatory import load_config
+	from otehiwai_po.run import Runner
+	assert load_config('programmes.json')['dispatch']['sim_weather_warnings'] is False
+	reqs = [make_request('look','A',[{'filter': 'R','exptime': 60,'count': 2}],2,ra=60.0,dec=-60.0)]
+	json.dump({'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': reqs,'errors': {}},open(tmp_path / 'pool_moa.json','w'))
+	t = Time(M0 + 0.1,format='mjd')
+	json.dump({'updated_utc': datetime.fromtimestamp(t.unix,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'wind_speed_kmh': 80,'wind_gust_kmh': 95,
+			   'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(tmp_path / 'weather_state.json','w'))
+	out = {}
+	for src in ('real','sim'):
+		(tmp_path / f'work_{src}').mkdir()
+		r = Runner('moa',str(tmp_path / 'pool_moa.json'),str(tmp_path),str(tmp_path / f'web_{src}'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'),
+				   work=str(tmp_path / f'work_{src}'),source=src)
+		out[src] = r.step(t.unix)
+	assert out['real']['action'] == 'close' and out['real']['weather_warnings'] is True   # the gale closes the real telescope
+	assert out['sim']['action'] != 'close' and out['sim']['weather_warnings'] is False    # the simulation keeps observing
