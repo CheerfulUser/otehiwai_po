@@ -60,7 +60,7 @@ def key(r):
 	return f"{r.get('block_id')}|{r.get('exposure')}|{r.get('end_utc') or r.get('written_utc')}"
 
 
-FIELDS = ('block_id','exposure','status','reason','filter','exptime_s','start_utc','end_utc','file','metrics')
+FIELDS = ('block_id','exposure','status','reason','filter','exptime_s','start_utc','end_utc','file','metrics','name','ra_deg','dec_deg')
 
 
 def clean(r):

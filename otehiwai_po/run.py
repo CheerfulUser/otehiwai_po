@@ -607,6 +607,11 @@ class Runner():
 		e['start_mjd'], e['end_mjd'] = min(e['start_mjd'],start), max(e['end_mjd'],end)
 		e['start_utc'], e['end_utc'] = iso(e['start_mjd']), iso(e['end_mjd'])
 		e['status'] = 'done' if e['n_good'] else 'failed'
+		for k, v in (('target',r.get('name') or r.get('target')),('ra_deg',r.get('ra_deg')),('dec_deg',r.get('dec_deg'))):   # as the telescope reports them
+			if v is not None:
+				e[k] = v
+		if e.get('target'):
+			e['name'] = e['target']
 
 	def adopt(self,j,mjd):
 		"""Request j as a running block, as the telescope (or its reports) shows it: started at its first report, else now,

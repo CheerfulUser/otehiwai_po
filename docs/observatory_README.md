@@ -151,6 +151,7 @@ One file per telescope per night: `observations/<telescope>/<date>_<telescope>_o
 | `start_utc`, `end_utc` | No | Exposure start and end, ISO UTC |
 | `file` | No | Frame name or path |
 | `metrics` | No | Numbers, for example `fwhm_arcsec`, `sky_adu`, `snr`, `zeropoint` |
+| `name`, `ra_deg`, `dec_deg` | No | The target's name and position (J2000 deg). For an observation outside the schedule they become its record's target, shown under Completed |
 
 How to write it:
 - **Append:** after each exposure, add an entry to `exposures`. Never change or remove earlier entries. The scheduler reads each entry once, keyed by `block_id`, `exposure` and `end_utc`.

@@ -263,8 +263,13 @@ def test_observations_outside_the_schedule_are_recorded(tmp_path):
 	for bid in ('engineering:J2000 83.82500° -5.39056°','manual:Orion test','fink:LSST 1 (gone from the pool)'):
 		write_result(str(tmp_path / 'obs'),'moa',bid,1,'good',exptime_s=30.0019,date='2026-11-30')
 	write_result(str(tmp_path / 'obs'),'moa','engineering:J2000 83.82500° -5.39056°',2,'good',exptime_s=30.0021,date='2026-11-30')
+	from otehiwai_po.results import append
+	append(str(tmp_path / 'obs'),'moa',[{'block_id': 'engineering:pointing-check','exposure': 1,'status': 'good','exptime_s': 10.0,
+		'name': 'Orion Nebula','ra_deg': 83.82,'dec_deg': -5.39}],'2026-11-30')
 	r.ingest(M0 + 0.1)
 	log = {e['id']: e for e in r.dsp.log}
+	named = log['engineering:pointing-check']
+	assert named['target'] == 'Orion Nebula' and named['name'] == 'Orion Nebula' and named['ra_deg'] == 83.82   # the report's own target and position
 	orion = log['engineering:J2000 83.82500° -5.39056°']
 	assert orion['status'] == 'done' and orion['n_exp'] == 2 and orion['unscheduled'] and orion['exposures'] == [['R',30.0],['R',30.0]] or orion['exposures'][0][1] == 30.0
 	assert log['manual:Orion test']['status'] == 'done' and log['fink:LSST 1 (gone from the pool)']['status'] == 'done'   # every one recorded
