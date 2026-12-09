@@ -246,14 +246,16 @@ class Runner():
 		self.cur_samples = []
 
 	def dark_times(self,queue=None):
-		"""The exposure times (s) of tonight's completed observations, which need darks: blocks booked done, or stopped
-		with every planned exposure good, and the good exposures the telescope reported for them."""
+		"""The exposure times (s) of tonight's successful observations, which need darks: every good exposure counts,
+		whether or not its block finished. A block with good exposures gives the times the telescope reported for them,
+		or without reports its first n_good planned exposures; a block booked done without a count, all it took."""
 		d, out, done = self.dsp, set(), set()
 		for e in d.log:
 			ex = e.get('exposures') or []
-			if e.get('status') == 'done' or (ex and e.get('n_good',0) >= len(ex)):
+			ng = e.get('n_good',0) or 0
+			if ng > 0 or e.get('status') == 'done':
 				done.add(e['id'])
-				out |= {float(x[1]) for x in ex[:e.get('n_exp',0)]}
+				out |= {float(x[1]) for x in ex[:ng if ng > 0 else e.get('n_exp',0)]}
 		for r in self.exp_log:
 			flat = str(r.get('block_id','')).startswith('calibration:flats-')
 			if (r.get('block_id') in done or flat) and r.get('status') == 'good' and r.get('exptime_s'):

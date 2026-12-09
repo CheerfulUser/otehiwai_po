@@ -285,3 +285,13 @@ def test_moa_slews_on_its_measured_axis_rates():
 	assert abs(float(t.slew_time(40.0,350.0,40.0,10.0)) - 20 / 1.11) < 1e-6    # the short way round through north
 	assert float(t.slew_time(np.nan,np.nan,40.0,10.0)) == 0.0
 
+
+def test_single_good_exposures_count_as_success(tmp_path):
+	from otehiwai_po.run import Runner
+	json.dump({'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [],'errors': {}},open(tmp_path / 'pool_moa.json','w'))
+	r = Runner('moa',str(tmp_path / 'pool_moa.json'),str(tmp_path),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'))
+	r.load()
+	r.dsp.log += [{'id': 'look:A','status': 'incomplete','n_exp': 1,'n_good': 1,'exposures': [['R',120.0],['R',120.0],['R',120.0]]},
+				  {'id': 'look:B','status': 'aborted','n_exp': 2,'n_good': 0,'exposures': [['R',300.0],['R',300.0]]}]
+	assert r.dark_times() == [120.0]   # the one good exposure of an unfinished block needs its darks; a block with none, none
+
