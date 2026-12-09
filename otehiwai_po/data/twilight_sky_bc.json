@@ -1,0 +1,92 @@
+{
+ "note": "B&C twilight sky rate (ADU/s per pixel above bias, 500 kHz/2 MHz bias removed) against the Sun altitude (deg) at mid-exposure: log10(rate) = c2 alt^2 + c1 alt + c0, per filter and twilight (both: dusk and dawn together), from archived Octans flats (mjo_instrument_evaluation octans/etc_check/twilight_model.py); pointing not modelled (the flats were taken wherever the observer pointed). Copied from /home/phys/astronomy/rri38/instrument_evaluation/octans/etc_check/twilight/twilight_rate_model.json on whetu, 2026-12-09; frames of the B&C archive kept only in twilight sequences (per night and filter, a log10(rate) slope of 0.3 to 1.5 dex per degree of Sun altitude).",
+ "model": {
+  "g": {
+   "dawn": {
+    "c2": 0.00372,
+    "c1": 0.59233,
+    "c0": 6.90867,
+    "scatter_dex": 0.02364,
+    "n": 63,
+    "n_nights": 10,
+    "sun_alt_range": [-7.23, -3.53]
+   },
+   "dusk": {
+    "c2": -0.03548,
+    "c1": 0.16685,
+    "c0": 5.84025,
+    "scatter_dex": 0.05818,
+    "n": 54,
+    "n_nights": 9,
+    "sun_alt_range": [-7.18, -3.69]
+   },
+   "both": {
+    "c2": -0.00836,
+    "c1": 0.45838,
+    "c0": 6.56686,
+    "scatter_dex": 0.0454,
+    "n": 115,
+    "n_nights": 17,
+    "sun_alt_range": [-7.23, -3.53]
+   }
+  },
+  "i": {
+   "dawn": {
+    "c2": 0.02758,
+    "c1": 0.83531,
+    "c0": 7.42451,
+    "scatter_dex": 0.14499,
+    "n": 86,
+    "n_nights": 14,
+    "sun_alt_range": [-7.0, -3.47]
+   },
+   "dusk": {
+    "c2": 0.13651,
+    "c1": 1.53756,
+    "c0": 7.49482,
+    "scatter_dex": 0.4657,
+    "n": 30,
+    "n_nights": 5,
+    "sun_alt_range": [-6.65, -1.99]
+   },
+   "both": {
+    "c2": -0.05523,
+    "c1": -0.06078,
+    "c0": 5.03593,
+    "scatter_dex": 0.24229,
+    "n": 111,
+    "n_nights": 18,
+    "sun_alt_range": [-7.0, -2.33]
+   }
+  },
+  "r": {
+   "dawn": {
+    "c2": 0.0166,
+    "c1": 0.66813,
+    "c0": 6.739,
+    "scatter_dex": 0.07715,
+    "n": 104,
+    "n_nights": 15,
+    "sun_alt_range": [-6.9, -2.95]
+   },
+   "dusk": {
+    "c2": -0.05476,
+    "c1": -0.09993,
+    "c0": 4.83086,
+    "scatter_dex": 0.1914,
+    "n": 50,
+    "n_nights": 9,
+    "sun_alt_range": [-8.22, -3.51]
+   },
+   "both": {
+    "c2": -0.00735,
+    "c1": 0.4535,
+    "c0": 6.28879,
+    "scatter_dex": 0.12618,
+    "n": 154,
+    "n_nights": 23,
+    "sun_alt_range": [-8.22, -2.95]
+   }
+  }
+ }
+}

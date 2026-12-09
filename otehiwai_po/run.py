@@ -283,59 +283,127 @@ class Runner():
 	def sunset(self):
 		return self.sun_cross(self.dsp.mjd0,-1)
 
+	def flat_sky(self,phase,start,end,model,cf):
+		"""
+		The twilight sky for the flats as sky(filter, t_s) -> (rate ADU/s, s 1/s) at time t_s (s, MJD x 86400): the
+		model (flats.model_fit, from the twilight sky_flats model_twilight names for this phase) at the Sun's altitude then, scaled per filter to the rate measured from tonight's flats in
+		this twilight when they report their level (metrics 'level_adu', above bias), else to the median of the other
+		filters' scalings.
+		"""
+		from .flats import model_fit, model_rate, sun_altaz, sky_rate
+		key = (phase,round(start,6),round(end,6))
+		if getattr(self,'_flat_sun',(None,))[0] != key:
+			m = np.arange(start - 5 / 1440,end + 5 / 1440,1 / 1440)
+			self._flat_sun = (key,m * DAY,np.array([sun_altaz(self.tel,x)[0] for x in m]))
+		_, ts, alt = self._flat_sun
+		dadt = np.gradient(alt,ts)
+		fits = {}
+
+		def base(f,t):
+			if f not in fits:
+				fits[f] = model_fit(model,f,(cf.get('model_twilight') or {}).get(phase,phase))
+			if fits[f] is None:
+				return None, None
+			return model_rate(fits[f],float(np.interp(t,ts,alt)),float(np.interp(t,ts,dadt)))
+
+		scale = {}
+		for f in {r.get('filter') for r in self.exp_log if str(r.get('block_id','')).startswith(f'calibration:flats-{phase}-')}:
+			got = [r for r in self.exp_log if r.get('block_id') == f'calibration:flats-{phase}-{f}' and r.get('status') == 'good'
+				   and (r.get('metrics') or {}).get('level_adu') and r.get('exptime_s') and r.get('start_utc')]
+			fl = [{'mid_s': Time(r['start_utc']).mjd * DAY + 0.5 * float(r['exptime_s']),'exptime_s': float(r['exptime_s']),
+				   'level_adu': float(r['metrics']['level_adu'])} for r in got]
+			rate, _ = sky_rate(fl)
+			mod = base(f,fl[-1]['mid_s'])[0] if fl else None
+			if rate and mod:
+				scale[f] = rate / mod
+		other = float(np.median(list(scale.values()))) if scale else 1.0
+
+		def sky(f,t):
+			r, s = base(f,t)
+			return (None, None) if r is None else (r * scale.get(f,other),s)
+		return sky, scale
+
 	def flat_plan(self,mjd,dec,queue=()):
 		"""
-		Tonight's sky flats (telescopes.json sky_flats), at dusk (sunset to the start of the observing night, in the
-		filters planned) and at dawn (the end of the observing night to sunrise, in the filters of the completed
-		observations): per_filter flats in each filter, highest priority first (flats.filter_order), pointed on the
-		antisolar side of the solar vertical. Skipped when tonight's last cloud map shows cloud there (the camera maps
-		cloud only at night, so at dusk there is usually none to go by) or the weather has the telescope closed in the
-		window. A filter is done when per_filter flats are reported good (block_id 'calibration:flats-<dusk|dawn>-<filter>');
-		the window's end ends them. Returns None for telescopes without sky flats.
+		Tonight's sky flats (telescopes.json sky_flats), at dusk (between sunset and the start of the observing night, in
+		the filters planned) and at dawn (between the end of the observing night and sunrise, in the filters of the
+		completed observations): up to per_filter flats in each filter. The window (start_utc, end_utc) is the time a
+		filter's exposure lies between the shortest exposure, which sets the bright end (the start at dusk, the end at
+		dawn), and the filter's cap, which sets the dark end. How many fit and when (flats.capacity, readout and filter
+		changes included) follows the twilight sky model (flats.model_fit; the measured sky once flats report their
+		level): a filter's flats run while its exposure to the target level lies between the shortest exposure and the
+		filter's cap (sky_flats max_exptime_s, where star trails stop vanishing in the median flat); filters are taken
+		whole, the one whose time ends first first, and the highest priority (flats.filter_order) keeps its count when
+		not all fit. The field is on the antisolar side of the solar vertical, moved off the nominal zenith offset only
+		to get out of cloud on tonight's latest cloud map (flats.best_pointing); skipped when every offset is cloudy or
+		the weather has the telescope closed. A filter is done when its flats are reported good (block_id
+		'calibration:flats-<dusk|dawn>-<filter>'); the window's end ends them. Returns None without sky flats.
 		"""
 		cf = self.tel.sky_flats
 		if not cf or not cf.get('enabled'):
 			return None
-		from .flats import cloud_at, filter_order, pointing
+		from .flats import best_pointing, capacity, filter_order
 		d, n = self.dsp, int(cf.get('per_filter',10))
 		phase = 'dusk' if mjd < d.mjd0 else 'dawn'
 		start, end = (self.sunset(),d.mjd0) if phase == 'dusk' else (d.mjd1,self.sunrise())
 		records = json.load(open(cf['records'])) if cf.get('records') and os.path.exists(cf['records']) else None
+		model = json.load(open(os.path.join(os.path.dirname(__file__),'data',cf['model'])))['model'] if cf.get('model') else {}
+		order = filter_order(self.flat_filters(phase,queue),records)
 		sets = []
-		for f in filter_order(self.flat_filters(phase,queue),records):
+		for f in order:
 			bid = f'calibration:flats-{phase}-{f}'
 			got = [r for r in self.exp_log if r.get('block_id') == bid and r.get('status') == 'good']
 			sets.append({'id': bid,'name': f'Sky flats {f}','filter': f,'count': n,'done': len(got),'status': 'done' if len(got) >= n else 'pending'})
 		target = cf.get('target_fraction',0.5) * (cf.get('saturation_adu',65535) - cf.get('bias_adu',0))
-		plan = {'phase': phase,'sets': sets,'start_utc': iso(start),'end_utc': iso(end),'target_adu': round(target),
-				'zenith_offset_deg': cf.get('zenith_offset_deg'),'min_exptime_s': self.tel.min_exptime_s,'max_exptime_s': self.tel.max_exptime_s}
+		caps = cf.get('max_exptime_s') or {}
+		caps = {f: float(caps.get(f,self.tel.max_exptime_s)) if isinstance(caps,dict) else float(caps) for f in order}
+		sky, scale = self.flat_sky(phase,start,end,model,cf)
+		run = lambda t0, want: capacity([x['filter'] for x in sets],want,t0,end * DAY,lambda f, t: sky(f,t) if sky(f,t)[0] is not None else (0.0,None),
+										target,self.tel.min_exptime_s,caps,self.tel.standard_exptimes_s,self.tel.readout_s,self.tel.filter_time)
+		# the flats' window: from sunset to sunrise, the time any filter's exposure lies between the shortest exposure (the
+		# bright end: the start at dusk, the end at dawn) and its cap (the dark end)
+		usable = [u for u in run(start * DAY,{})['usable'].values() if u]
+		w0, w1 = (min(u[0] for u in usable) / DAY,max(u[1] for u in usable) / DAY) if usable else (start,end)
+		cap = run(max(mjd,start) * DAY,{x['filter']: x['count'] - x['done'] for x in sets})
+		for x in sets:
+			x['fits'] = x['done'] + cap['count'][x['filter']]
+			u = cap['usable'][x['filter']]
+			x['usable_utc'] = [iso(u[0] / DAY),iso(u[1] / DAY)] if u else None
+			x['max_exptime_s'] = caps[x['filter']]
+		seq = [{'filter': q['filter'],'id': f"calibration:flats-{phase}-{q['filter']}",'count': q['count'],'start_utc': iso(q['start_s'] / DAY),
+				'end_utc': iso(q['end_s'] / DAY),'exptimes_s': q['exptimes_s']} for q in cap['sequence']]
+		plan = {'phase': phase,'sets': sets,'sequence': seq,'start_utc': iso(w0),'end_utc': iso(w1),'sun_down_utc': [iso(start),iso(end)],'target_adu': round(target),
+				'first_flat_utc': seq[0]['start_utc'] if seq else None,'sky_scale': {f: round(v,3) for f, v in scale.items()},
+				'zenith_offset_deg': cf.get('zenith_offset_deg'),'min_exptime_s': self.tel.min_exptime_s,'max_exptime_s': caps}
 		todo = [x for x in sets if x['status'] != 'done']
 		self.flats = self.flats or {}
 		kept = self.flats.get(phase)
+		lead = self.cfg['dispatch'].get('step_s',30) / DAY
 		if kept:
 			status = kept['status']
 		elif not sets:
 			status = 'none'
-		elif not todo or mjd >= end:
+		elif not todo or mjd >= w1 or not usable or (mjd >= w0 and not seq):
 			status = 'done'
-		elif mjd < start:
+		elif Time(seq[0]['start_utc']).mjd > mjd + lead:   # the first flat more than a step away
 			status = 'waiting'
 		else:
 			status = 'running'
 		if status == 'running':
-			pt = pointing(self.tel,mjd,cf.get('zenith_offset_deg',20.0))
-			op, t_map = cloud_at(self.viewer,pt['alt_deg'],pt['az_deg'],d.clear)
-			tonight = t_map is not None and Time(t_map,format='unix').mjd >= (start if phase == 'dusk' else d.mjd0)
-			plan.update(pointing=pt,cloud_opacity=op if tonight else None,
-						cloud_map_utc=datetime.fromtimestamp(t_map,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') if tonight else None)
-			why = 'cloud at the flat field on the last cloud map' if tonight and op is not None and op >= d.clear else \
+			pt, op, t_map, tried, cloudy = best_pointing(self.tel,mjd,self.viewer,d.clear,cf.get('zenith_offset_deg',20.0),
+														 cf.get('zenith_offset_range_deg',[cf.get('zenith_offset_deg',20.0)] * 2),
+														 cf.get('zenith_offset_step_deg',10.0),start if phase == 'dusk' else d.mjd0)
+			plan.update(pointing=pt,cloud_opacity=op,cloud_offsets=tried,
+						cloud_map_utc=datetime.fromtimestamp(t_map,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') if t_map is not None else None)
+			why = 'cloud over every flat field on the last cloud map' if cloudy else \
 				  'telescope closed for the weather' if dec['action'] == 'close' else None
 			if why:
 				self.flats[phase], status = {'status': 'skipped','why': why}, 'skipped'
 			else:
-				plan['active'] = todo[0]['id']
-		if status == 'done' and not kept and sets and mjd >= start:
-			self.flats[phase] = {'status': 'done','why': 'all reported' if not todo else 'window over'}
+				plan['active'] = seq[0]['id']
+				plan['exptime_s'] = seq[0]['exptimes_s'][0]
+		if status == 'done' and not kept and sets and mjd >= w0:
+			self.flats[phase] = {'status': 'done','why': 'all reported' if not todo else 'window over' if mjd >= w1 else 'no time left for another flat'}
 		plan.update(status=status,why=(self.flats.get(phase) or {}).get('why'))
 		return plan
 
@@ -648,11 +716,11 @@ class Runner():
 		if flats and flats['status'] in ('waiting','running') and trigger:
 			if flats['status'] == 'running':
 				act = next(x for x in flats['sets'] if x['id'] == flats['active'])
-				dec = {'action': 'flats','reason': f"{flats['phase']} sky flats: {act['name']}"}
+				dec = {'action': 'flats','reason': f"{flats['phase']} sky flats: {act['name']}, {flats['exptime_s']:g} s"}
 			elif dusk:
-				dec = {'action': 'idle','reason': f"dusk sky flats from sunset, {flats['start_utc'][11:16]} UTC"}
+				dec = {'action': 'idle','reason': f"dusk sky flats from {(flats['first_flat_utc'] or flats['start_utc'])[11:16]} UTC"}
 			else:
-				dec = {'action': 'idle','reason': f"science queue cleared; dawn sky flats from {flats['start_utc'][11:16]} UTC, then darks"}
+				dec = {'action': 'idle','reason': f"science queue cleared; dawn sky flats from {(flats['first_flat_utc'] or flats['start_utc'])[11:16]} UTC, then darks"}
 		calib = self.calibration()
 		todo = [x for x in calib['sets'] if x['status'] != 'done']
 		if self.current is None and not queue and not dusk and todo and dec['action'] in ('idle','close') and not (flats and flats['status'] in ('waiting','running')):

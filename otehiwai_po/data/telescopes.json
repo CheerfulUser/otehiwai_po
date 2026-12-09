@@ -262,7 +262,25 @@
     "target_fraction": 0.5,
     "level_source": "Target level: target_fraction of the range between the bias (986 ADU at 500 kHz, mjo_notes instruments/octans/2026-12-08_fli_gain_bias_from_archive_flats.md) and the 16-bit clip (65535 ADU), i.e. about 32,300 ADU above bias; provisional until the FLI linearity is measured (#29).",
     "records": null,
-    "records_note": "Optional JSON of the master flats per filter ({filter: {'age_days', 'noise'}}) to put the oldest and noisiest first; none yet (Ryan Ridden 2026-12-09: 'skip making the records for now')."
+    "records_note": "Optional JSON of the master flats per filter ({filter: {'age_days', 'noise'}}) to put the oldest and noisiest first; none yet (Ryan Ridden 2026-12-09: 'skip making the records for now').",
+    "max_exptime_s": {
+     "g": 60,
+     "r": 60,
+     "i": 30
+    },
+    "max_exptime_source": "Longest archived B&C twilight flats (mjo_instrument_evaluation octans/etc_check/flat_stars.py, flat_trails.py, 2026-12-09): with tracking off, stars trail across the 30-60 s flats (up to 0.9 % of pixels) but none stays a point source above 5 sigma, and in the median of 6-11 flats the trail pixels match the other pixels (mean +0.006 to +0.07 %, spread equal; 3-flat medians 8 % wider). g and r flats reach 60 s, i only 30 s in the archive, so i is capped at the longest tested. Ryan Ridden 2026-12-09: 'the time for flats ends when stars are significant in the image', 'go with an exposure time cap', 'star trails need to be insignificant when the median flat is made'.",
+    "model": "twilight_sky_bc.json",
+    "model_note": "Sky rate against the Sun's altitude per filter (data/twilight_sky_bc.json), from the twilight named in model_twilight. Ryan Ridden 2026-12-09: 'the dusk model looks quite bad, it should be identical to dawn. The bc has been used primarily as a teaching telescope and dusk flats are often the first exposures students do so are unreliable, so for now base dusk on the dawn model' (archive fits: dawn 0.02-0.15 dex scatter over 10-15 nights; dusk 0.06-0.47 dex). It sets the first flat and plans the window; once flats report their level the exposures follow the measured sky.",
+    "zenith_offset_range_deg": [
+     0.0,
+     40.0
+    ],
+    "zenith_offset_step_deg": 10.0,
+    "zenith_offset_range_source": "Chromey & Hasselbacher 1996 section 6: the null point is on the solar circle offset 0 to 40 deg from the zenith toward the antisolar horizon. The flat field goes to the least cloudy of these offsets (in steps of zenith_offset_step_deg) on tonight's latest cloud map, the nominal zenith_offset_deg on a tie or without a map.",
+    "model_twilight": {
+     "dusk": "dawn",
+     "dawn": "dawn"
+    }
    },
    "dome": {
     "move_s": null,

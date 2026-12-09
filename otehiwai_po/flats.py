@@ -114,3 +114,100 @@ def exposure(rate,s,target_adu,dt_s=0.0,min_s=None,max_s=None,ladder=None):
 			return float(min_s if min_s is not None else min(ladder)), 'min'
 		t = max(below)
 	return float(t), None
+
+
+def model_fit(model,band,twilight):
+	"""The twilight sky model's fit for a filter (model: data/<sky_flats model> 'model') from the twilight named (sky_flats
+	model_twilight per phase: dusk follows the dawn fit on the B&C). Returns the fit dict or None."""
+	return (model.get(band) or {}).get(twilight)
+
+
+def model_rate(fit,sun_alt,dalt_dt):
+	"""
+	The sky rate (ADU/s per pixel above bias) from a fit at the Sun altitude sun_alt (deg), and its logarithmic change
+	s (1/s) with the Sun moving dalt_dt deg/s: log10(rate) = c2 alt^2 + c1 alt + c0.
+	"""
+	lg = fit['c2'] * sun_alt ** 2 + fit['c1'] * sun_alt + fit['c0']
+	return 10 ** lg, np.log(10) * (2 * fit['c2'] * sun_alt + fit['c1']) * dalt_dt
+
+
+def capacity(filters,per_filter,start_s,end_s,sky,target_adu,min_s,max_s,ladder,readout_s,change,step_s=10.0):
+	"""
+	How many flats fit in a twilight window, filter change and readout included. filters: highest priority first;
+	per_filter: {filter: flats still wanted}; start_s, end_s: the window (s); sky(filter, t) -> (rate, s) the sky then;
+	max_s: {filter: longest exposure}; change(f0, f1): s to change filter. A filter can be flatted while its exposure to target_adu (flats.exposure on the
+	ladder) lies between min_s and its max_s. Filters are taken whole, the one whose usable time ends first first
+	(earliest deadline); each filter in priority order gets the most flats that still leave every higher-priority
+	filter its allocation. Returns {'sequence': [{'filter', 'count', 'start_s', 'end_s', 'exptimes_s'}],
+	'usable': {filter: [first s, last s] or None}, 'count': {filter: flats that fit}}.
+	"""
+	grid = np.arange(start_s,end_s + step_s,step_s)
+	usable = {}
+	for f in filters:
+		ok = [t for t in grid if exposure(*sky(f,t),target_adu,min_s=min_s,max_s=max_s[f],ladder=ladder)[1] is None]
+		usable[f] = [float(ok[0]),float(ok[-1])] if ok else None
+
+	def run(want):
+		t, cur, seq = float(start_s), None, []
+		left = {f: n for f, n in want.items() if n > 0 and usable[f]}
+		while left:
+			now = [f for f in left if usable[f][0] <= t <= usable[f][1]]
+			later = [f for f in left if usable[f][0] > t]
+			if not now and not later:
+				break
+			if not now:
+				t = min(usable[f][0] for f in later)
+				continue
+			f = min(now,key=lambda x: (usable[x][1],filters.index(x)))
+			if f != cur and cur is not None:
+				t += change(cur,f)
+			cur, t0, ts = f, t, []
+			while left[f] > 0:
+				e, why = exposure(*sky(f,t),target_adu,min_s=min_s,max_s=max_s[f],ladder=ladder)
+				if why or t + e > end_s:
+					break
+				ts.append(e)
+				t += e + readout_s
+				left[f] -= 1
+			if ts:
+				seq.append({'filter': f,'count': len(ts),'start_s': t0,'end_s': t,'exptimes_s': ts})
+			del left[f]   # done, or its usable time is over
+		got = {}
+		for x in seq:
+			got[x['filter']] = got.get(x['filter'],0) + x['count']
+		return seq, got
+
+	give = {}
+	for f in filters:
+		for k in range(int(per_filter.get(f,0)),-1,-1):
+			trial = {**give,f: k}
+			_, got = run(trial)
+			if all(got.get(x,0) >= n for x, n in trial.items()):
+				give[f] = k
+				break
+	seq, got = run(give)
+	return {'sequence': seq,'usable': usable,'count': {f: got.get(f,0) for f in filters}}
+
+
+def best_pointing(telescope,mjd,viewer,clear,nominal_deg,range_deg,step_deg,map_after_mjd):
+	"""
+	The flat field on the solar vertical (antisolar side): the nominal zenith offset unless tonight's latest cloud map
+	(newer than map_after_mjd) has cloud there (opacity at or above clear), then the clear offset nearest the nominal
+	among range_deg in steps of step_deg. Without a map of tonight, or where the map does not cover the sky, the nominal
+	offset. Returns (pointing with 'zenith_offset_deg', its opacity or None, map time s or None, [{'zenith_offset_deg',
+	'opacity'}] per offset tried, cloudy: True when every offset the map covers is cloudy).
+	"""
+	from astropy.time import Time
+	offs = sorted(np.arange(range_deg[0],range_deg[1] + 1e-9,step_deg),key=lambda o: (abs(o - nominal_deg),o))
+	tried, t_map = [], None
+	for o in offs:
+		pt = pointing(telescope,mjd,o)
+		op, t_map = cloud_at(viewer,pt['alt_deg'],pt['az_deg'],clear)
+		tried.append((float(o),op))
+	tonight = t_map is not None and Time(t_map,format='unix').mjd >= map_after_mjd
+	seen = [(o,op) for o, op in tried if op is not None] if tonight else []
+	clear_ok = [(o,op) for o, op in seen if op < clear]
+	o, op = clear_ok[0] if clear_ok else (float(nominal_deg),dict(seen).get(float(nominal_deg)))
+	pt = pointing(telescope,mjd,o)
+	pt['zenith_offset_deg'] = o
+	return pt, op, (t_map if tonight else None), [{'zenith_offset_deg': o,'opacity': p} for o, p in sorted(tried)] if tonight else [], bool(seen) and not clear_ok

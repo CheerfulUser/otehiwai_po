@@ -1,11 +1,21 @@
 import json
 import numpy as np
-from otehiwai_po.flats import exposure, sky_rate, filter_order, pointing, sun_altaz
+from otehiwai_po.flats import exposure, sky_rate, filter_order, pointing, sun_altaz, capacity
 from otehiwai_po.observatory import Telescope
 from otehiwai_po.request import make_request
 from otehiwai_po.results import write_result
 
 M0, M1 = 61374.40, 61374.70
+L = [1,2,5,10,20,30,60,120,180,300]
+
+
+def dawn_night_end(t,alt=-12.0):
+	"""The Sun rising through alt (deg) before M1, to a second."""
+	lo, hi = M0 + 0.2,M1
+	for _ in range(40):
+		mid = 0.5 * (lo + hi)
+		lo, hi = (mid,hi) if sun_altaz(t,mid)[0] < alt else (lo,mid)
+	return hi
 
 
 def test_flat_exposure_follows_an_exponential_sky():
@@ -16,7 +26,6 @@ def test_flat_exposure_follows_an_exponential_sky():
 	assert exposure(1000.0,-0.05,32000.0,max_s=300)[1] == 'max'   # fades before it gets there
 	assert exposure(1e6,0.01,32000.0,min_s=1)[1] == 'min'          # too bright for the shortest exposure
 	assert abs(exposure(1000.0,0.01,32000.0,dt_s=10)[0] - np.log(1 + 0.32 / np.exp(0.1)) / 0.01) < 1e-9   # the sky moved on 10 s
-	L = [1,2,5,10,20,30,60,120,180,300]
 	assert exposure(1000.0,0.01,32000.0,ladder=L) == (20.0,None)          # 27.8 s rounded down: level under the target
 	assert exposure(1e6,0.01,32000.0,min_s=1,ladder=L)[1] == 'min'
 
@@ -42,12 +51,25 @@ def test_flat_pointing_is_antisolar_near_the_zenith():
 	assert p['alt_deg'] == 70.0 and abs(((p['az_deg'] - sun_altaz(t,M1 + 0.01)[1]) % 360) - 180) < 1e-6
 
 
+def test_flats_that_fit_in_the_twilight():
+	sky = lambda f, t: (2e5 * np.exp(-0.01 * t),-0.01)   # dusk: fading 1 % a second; a 1 s flat from 190 s
+	cap = capacity(['g','r'],{'g': 10,'r': 10},0.0,260.0,sky,32000.0,1,{'g': 60,'r': 60},L,5.0,lambda a, b: 3.0)
+	assert cap['usable']['g'][0] == 190.0   # the shortest exposure sets the start
+	seq = cap['sequence']
+	assert [q['filter'] for q in seq] == ['g','r'] and all(e in L and e <= 60 for q in seq for e in q['exptimes_s'])
+	assert seq[1]['start_s'] >= seq[0]['end_s'] + 3.0   # the filter change between them
+	assert cap['count']['g'] == 10 and 0 < cap['count']['r'] < 10   # the window ends during r
+	short = capacity(['r','g'],{'g': 10,'r': 10},0.0,260.0,sky,32000.0,1,{'g': 60,'r': 60},L,5.0,lambda a, b: 3.0)
+	assert short['count']['r'] == 10   # priority: the first filter keeps its flats
+
+
 def test_flats_then_darks_on_the_bc(tmp_path):
 	from datetime import datetime, timezone
 	from astropy.time import Time
 	from otehiwai_po.run import Runner
 	req = make_request('look','A',[{'filter': 'r','exptime': 60,'count': 1}],5,ra=60.0,dec=-60.0)
-	json.dump({'telescope': 'bc','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [req],'errors': {}},open(tmp_path / 'pool_bc.json','w'))
+	json.dump({'telescope': 'bc','date': '2026-11-30','night_mjd': [M0,dawn_night_end(Telescope('bc'))],'built_mjd': M0,'requests': [req],'errors': {}},
+			  open(tmp_path / 'pool_bc.json','w'))
 	view = tmp_path / 'view'
 	view.mkdir()
 	r = Runner('bc',str(tmp_path / 'pool_bc.json'),str(view),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'),work=str(tmp_path))
@@ -61,17 +83,23 @@ def test_flats_then_darks_on_the_bc(tmp_path):
 	assert at(M0 + 0.1 + 30 / 86400)['action'] == 'start'
 	cleared = at(M0 + 0.15)   # science done well before dawn: wait for the flats (dome kept open), darks after them
 	assert cleared['action'] == 'idle' and 'sky flats from' in cleared['reason'] and cleared['flats']['status'] == 'waiting'
-	dawn = at(r.dsp.mjd1 + 60 / 86400)
+	early = at(r.dsp.mjd1 + 60 / 86400)   # Sun at -12 deg: too dark for a 60 s r flat yet
+	f = early['flats']
+	assert early['action'] == 'idle' and f['status'] == 'waiting' and f['sets'][0]['fits'] == 10
+	first = Time(f['first_flat_utc']).mjd
+	assert first > r.dsp.mjd1 and sun_altaz(r.tel,first)[0] < -6
+	dawn = at(first)
 	f = dawn['flats']
 	assert dawn['action'] == 'flats' and f['active'] == 'calibration:flats-dawn-r' and f['pointing']['alt_deg'] == 70.0
-	assert 30000 < f['target_adu'] < 33000
+	assert 30000 < f['target_adu'] < 33000 and f['exptime_s'] in L and f['exptime_s'] <= 60
+	times = f['sequence'][0]['exptimes_s']
 	for k in range(10):
-		write_result(str(tmp_path / 'obs'),'bc','calibration:flats-dawn-r',k + 1,'good',filter='r',exptime_s=[5,5,5,10,10,10,10,20,20,20][k],date='2026-11-30')
-	closing = at(r.dsp.mjd1 + 300 / 86400)
+		write_result(str(tmp_path / 'obs'),'bc','calibration:flats-dawn-r',k + 1,'good',filter='r',exptime_s=times[k],date='2026-11-30')
+	closing = at(first + 300 / 86400)
 	assert closing['flats']['status'] == 'done' and closing['action'] == 'close_dome'   # the dome closes before the darks
-	after = at(r.dsp.mjd1 + 330 / 86400)
+	after = at(first + 330 / 86400)
 	assert after['action'] == 'calibrate'
-	assert [x['exptime'] for x in after['calibration']['sets']] == [5.0,10.0,20.0,60.0]   # the flats' standard times and the science's
+	assert [x['exptime'] for x in after['calibration']['sets']] == sorted(set(times) | {60.0})   # the flats' standard times and the science's
 
 
 def test_dome_opens_for_dusk_flats_and_follows_the_weather(tmp_path):
@@ -92,9 +120,12 @@ def test_dome_opens_for_dusk_flats_and_follows_the_weather(tmp_path):
 	r.load()
 	sunset = r.sunset()
 	before = at(sunset - 10 / 1440)
-	assert before['action'] == 'idle' and 'dusk sky flats from sunset' in before['reason'] and before['dome']['state'] == 'closed'
+	assert before['action'] == 'idle' and 'dusk sky flats from' in before['reason'] and before['dome']['state'] == 'closed'
 	assert at(sunset + 2 / 1440)['action'] == 'open_dome'   # open for the dusk flats
-	dusk = at(sunset + 2.5 / 1440)
+	first = Time(before['flats']['first_flat_utc']).mjd
+	assert first > sunset and sun_altaz(r.tel,first)[0] < -2   # too bright for a 1 s flat until then
+	assert at(sunset + 2.5 / 1440)['action'] == 'idle'
+	dusk = at(first)
 	assert dusk['action'] == 'flats' and dusk['flats']['phase'] == 'dusk' and dusk['flats']['active'] == 'calibration:flats-dusk-r'
 	# the night: observing, then a gale closes the dome; it opens again once the wind stand-down is over
 	t = M0 + 0.05
