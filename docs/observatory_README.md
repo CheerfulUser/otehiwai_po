@@ -102,7 +102,7 @@ One JSON object, rewritten every 30 s. Times are ISO UTC (`2026-12-08T09:40:12Z`
 | Field | Meaning |
 |---|---|
 | `id`, `name` | As above |
-| `programme`, `programme_id`, `programme_name` | Programme key, test ID (MJO-T00 manual requests, T01 NEOCP, T02 LOOK, T03 Fink alerts, T04 LSST shadow; MJO-E00 engineering, never scheduled), and name |
+| `programme`, `programme_id`, `programme_name` | Programme key, test ID (MJO-T00 manual requests, T01 NEOCP, T02 LOOK, T03 Fink alerts, T04 LSST shadow; MJO-E00 engineering, never scheduled; MJO-C00 calibration; MJO-V00 to V09 reserved for testing on virtual telescopes), and name |
 | `priority`, `too` | Priority; `true` for a target of opportunity |
 | `ra_deg`, `dec_deg`, `ra_hms`, `dec_dms`, `equinox` | Position (J2000; for a moving target, at the start) |
 | `moving`, `rate_ra_arcsec_min`, `rate_dec_arcsec_min` | Moving target, and its rates on the sky (arcsec/min; RA rate includes cos Dec) |
