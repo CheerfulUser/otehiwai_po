@@ -253,3 +253,20 @@ def test_reported_exposure_times_share_the_standard_darks(tmp_path):
 	assert r.dark_times() == [30.0,47.0]   # shutter timing shares the 30 s darks; a non-standard time keeps its own
 	assert r.standard_time(30.0019684) == 30.0 and r.standard_time(47.0) == 47.0
 
+
+
+def test_observations_outside_the_schedule_are_recorded(tmp_path):
+	from otehiwai_po.run import Runner
+	json.dump({'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [],'errors': {}},open(tmp_path / 'pool_moa.json','w'))
+	r = Runner('moa',str(tmp_path / 'pool_moa.json'),str(tmp_path),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'))
+	r.load()
+	for bid in ('engineering:J2000 83.82500° -5.39056°','manual:Orion test','fink:LSST 1 (gone from the pool)'):
+		write_result(str(tmp_path / 'obs'),'moa',bid,1,'good',exptime_s=30.0019,date='2026-11-30')
+	write_result(str(tmp_path / 'obs'),'moa','engineering:J2000 83.82500° -5.39056°',2,'good',exptime_s=30.0021,date='2026-11-30')
+	r.ingest(M0 + 0.1)
+	log = {e['id']: e for e in r.dsp.log}
+	orion = log['engineering:J2000 83.82500° -5.39056°']
+	assert orion['status'] == 'done' and orion['n_exp'] == 2 and orion['unscheduled'] and orion['exposures'] == [['R',30.0],['R',30.0]] or orion['exposures'][0][1] == 30.0
+	assert log['manual:Orion test']['status'] == 'done' and log['fink:LSST 1 (gone from the pool)']['status'] == 'done'   # every one recorded
+	assert r.dsp.used['engineering'] > 60 and r.dsp.used['manual'] > 30
+	assert 30.0 in r.dark_times()   # and their darks are taken

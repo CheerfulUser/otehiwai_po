@@ -573,21 +573,40 @@ class Runner():
 
 	def book_unscheduled(self,r,mjd):
 		"""
-		An exposure of an unscheduled programme (block_id '<programme>:<label>' with the programme marked scheduled false,
-		e.g. 'engineering:focus-run' for MJO-E00): its good time is booked to the programme tonight and in the observing
-		record, as a one-exposure block.
+		An exposure outside the schedule: an unscheduled programme's (block_id '<programme>:<label>' with the programme
+		marked scheduled false, e.g. 'engineering:focus-run' for MJO-E00), an unknown programme's, or a request no longer
+		in the pool. Its good time is booked to the programme, and the block is recorded: in the observing record and in
+		tonight's log (shown under Completed, or Failed with nothing good), one entry per block that later exposures of the
+		same block update.
 		"""
-		prog = str(r['block_id']).split(':',1)[0]
+		bid = str(r['block_id'])
+		prog = bid.split(':',1)[0]
 		pc = self.cfg['programmes'].get(prog)
-		if not pc or pc.get('scheduled',True):
-			return
-		good = r['status'] == 'good'
-		t = float(r.get('exptime_s') or 0) if good else 0.0
 		d = self.dsp
-		d.used[prog] = d.used.get(prog,0.0) + t
+		if pc and pc.get('scheduled',True) and bid in {q['id'] for q in d.requests}:
+			return   # a queued block: booked from its reports elsewhere
+		good = r['status'] == 'good'
+		t = float(r.get('exptime_s') or 0)
+		d.used[prog] = d.used.get(prog,0.0) + (t if good else 0.0)
 		d.history.add({'kind': 'block','mjd': float(mjd),'start_mjd': float(mjd),'telescope': self.tel.name,'programme': prog,
-					   'key': str(r['block_id']),'id': str(r['block_id']),'name': str(r['block_id']).split(':',1)[-1],
-					   'status': r['status'],'n_exp': 1,'n_good': int(good),'open_s': t,'elapsed_s': float(r.get('exptime_s') or 0)})
+					   'key': bid,'id': bid,'name': bid.split(':',1)[-1],'status': r['status'],'n_exp': 1,'n_good': int(good),
+					   'open_s': t if good else 0.0,'elapsed_s': t,'unscheduled': True})
+		start = Time(r['start_utc']).mjd if r.get('start_utc') else mjd
+		end = Time(r['end_utc']).mjd if r.get('end_utc') else mjd
+		e = next((x for x in reversed(d.log) if x.get('unscheduled') and x['id'] == bid),None)
+		if e is None:
+			e = {'id': bid,'name': bid.split(':',1)[-1],'programme': prog,'programme_id': r.get('programme_id') or (pc or {}).get('programme_id'),
+				 'priority': None,'start_mjd': start,'end_mjd': end,'n_exp': 0,'n_good': 0,'open_s': 0.0,'good_s': 0.0,'results': [],
+				 'exposures': [],'unscheduled': True,'reason': 'not scheduled'}
+			d.log.append(e)
+		e['results'] = [x for x in e['results'] if x['exposure'] != r['exposure']] + [r]
+		e['exposures'] = [[x.get('filter'),x.get('exptime_standard_s') or x.get('exptime_s')] for x in e['results']]
+		e['n_exp'], e['n_good'] = len(e['results']), sum(x['status'] == 'good' for x in e['results'])
+		e['open_s'] = sum(float(x.get('exptime_s') or 0) for x in e['results'])
+		e['good_s'] = sum(float(x.get('exptime_s') or 0) for x in e['results'] if x['status'] == 'good')
+		e['start_mjd'], e['end_mjd'] = min(e['start_mjd'],start), max(e['end_mjd'],end)
+		e['start_utc'], e['end_utc'] = iso(e['start_mjd']), iso(e['end_mjd'])
+		e['status'] = 'done' if e['n_good'] else 'failed'
 
 	def adopt(self,j,mjd):
 		"""Request j as a running block, as the telescope (or its reports) shows it: started at its first report, else now,
