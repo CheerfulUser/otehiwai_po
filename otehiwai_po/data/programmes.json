@@ -278,6 +278,8 @@
  "dispatch": {
   "weather_max_age_s": 600,
   "sky_max_age_s": 300,
+  "advice_max_age_s": 60,
+  "advice_note": "The schedule file is the telescope's stopping signal: advice older than advice_max_age_s (past its valid_until_utc) counts as close. It is rewritten every 30 s and copied to the observatory folder every 5 s.",
   "age_source": "mjo_feeds telescope_usage.py WEATHER_TOL_S and CLOUD_TOL_S",
   "sky_history": 6,
   "sky_history_source": "allskycloud motion.forecast_clear_time n_hist=5 (needs n_hist + 1 maps)",

@@ -34,7 +34,8 @@ The folder belongs to group physastr and is group-writable. Copies in `schedules
    - **Cloud:** a target is observable while the cloud extinction on its line of sight is at most `max_extinction_mag`, which is 0.75 mag for now. Thin cloud is therefore allowed. The block's exposures are recalculated by the exposure time calculator for the source dimmed by the cloud, so they keep their S/N, up to the telescope's longest exposure. Where that cap is reached, the S/N falls short; the block's `cloud_plan` gives the predicted S/N. A running block is aborted when its line of sight goes over the limit.
    - It plans the rest of the night for a clear sky.
    - Output: the schedule file, `whetu:/home/users/rri38/html/mjo_monitor/schedule/<telescope>/<date>_<telescope>_schedule.json`, which the site monitor shows. Decisions are logged in `scheduler/live/<date>_<telescope>_decisions.jsonl`.
-4. **Sync to this folder**, every minute (cron: `mjo_feeds/sync_observatory.sh`). The site's `schedule/` is copied into `observatory/schedules/`.
+4. **Sync to this folder**, every 5 s (cron: `mjo_feeds/sync_observatory.sh`). The site's `schedule/` is copied into `observatory/schedules/`.
+   - The schedule file is the stopping signal. Advice older than 1 min (`utc` more than 60 s ago, i.e. past `valid_until_utc`) counts as `close`: stop, report the cut exposure as `aborted` and close, as for a weather close, until fresh advice arrives.
 5. **Observing.** The observing computer reads its schedule file, sets up the block in `block.setup`, and takes the exposures.
 6. **Results.** After each exposure, the observing computer appends its result to `observations/<telescope>/<date>_<telescope>_obs.json`. The format is below.
 7. **The scheduler reads the results** every 30 s, directly from this folder. Good exposures count toward the visit and toward the programme's time; only good exposures are charged. Bad exposures are queued again. The block ends when every exposure has been reported, when one reports `aborted`, or 10 min after its planned end.
@@ -49,7 +50,7 @@ The site monitor shows each telescope's schedule at `https://spcs.canterbury.ac.
 Typical delays:
 - a new request reaches the schedule within 5 min;
 - a result is acted on within 30 s of being written;
-- a schedule reaches this folder within 1 min of being decided.
+- a schedule reaches this folder within 5 s of being decided; one older than 1 min counts as `close`.
 
 ## Schedule file format
 
@@ -60,6 +61,7 @@ One JSON object, rewritten every 30 s. Times are ISO UTC (`2026-12-08T09:40:12Z`
 | Field | Meaning |
 |---|---|
 | `utc` | When this decision was made |
+| `valid_until_utc` | When this advice expires (`utc` + 60 s, dispatch `advice_max_age_s`). The scheduler rewrites the file every 30 s; past this time the advice counts as `close` |
 | `telescope`, `telescope_name` | `moa` or `bc`, and its full name |
 | `night` | The night's date (as in the file name) |
 | `action` | The advice now: `open_dome` and `close_dome` (the dome sequences, which take the place of the current target until the dome has moved: the telescope's status `shutter` shows the new state, or the move time `dome.move_s` in telescopes.json has passed, one scheduler step while that is unset; the dome opens for dusk flats, or at the start of the observing night without them, closes and opens again with the weather, stays open while science or dawn flats remain, and closes after them before the darks), `start` (begin `block`), `continue` (keep observing `block`), `interrupt` (stop the running block and start `block`, for a target of opportunity), `abort` (stop: cloud on the target), `close` (weather limit; see `reason`), `flats` (take the sky flats in `flats`: the science queue has cleared and it is the dawn window; telescopes with `sky_flats` only), `calibrate` (take the darks in `calibration`: the science queue has cleared, after any flats) or `idle` (nothing observable, or outside the night) |
@@ -226,7 +228,7 @@ From MOA's schedule on the night of 2026-12-08: the LSST shadow pointing on the 
 - Take three 196 s exposures in MOA R.
 - Its magnitude is `null` and its basis is `depth`: the times reach S/N 5 at the programme's depth (R 22), not on a particular source.
 - The block began at 09:47:09 UTC, when the action was `start`, and should end by 10:01:36 UTC: 39 s of slew, then 828 s of exposures and readouts (3 × (196 + 80) s).
-- While the action stays `continue`, keep going. If it turns to `abort` (cloud on the field), `interrupt` (a target of opportunity) or `close` (weather), stop and report the exposure that was cut short as `aborted`.
+- While the action stays `continue`, keep going. If it turns to `abort` (cloud on the field), `interrupt` (a target of opportunity) or `close` (weather), or the file goes over 1 min old (past `valid_until_utc`), stop and report the exposure that was cut short as `aborted`.
 
 **3. Report each exposure.** After each frame, append it to `observations/moa/2026-12-08_moa_obs.json`, writing the file whole and renaming it into place. Here the first and third frames are good, and the second is hit by cloud:
 

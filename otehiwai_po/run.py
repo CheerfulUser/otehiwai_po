@@ -894,7 +894,7 @@ class Runner():
 		self.flag_jumps(order,mjd)
 		if block is not None:
 			block['jumped_utc'] = self.jumped.get(block['id'])
-		out = {'utc': iso(mjd),'telescope': self.tel.name,'telescope_name': self.tel.config.get('name'),'action': dec['action'],
+		out = {'utc': iso(mjd),'valid_until_utc': iso(mjd + self.cfg['dispatch'].get('advice_max_age_s',60) / DAY),'telescope': self.tel.name,'telescope_name': self.tel.config.get('name'),'action': dec['action'],
 			   'reason': dec.get('reason') or dec.get('reasons'),'then': dec.get('then'),'then_reason': dec.get('then_reason'),'block': block,
 			   'conditions': cond.summary(),'sky': self.sky(mjd),
 			   'queue': [dict(q,start_utc=iso(q['start_mjd']),end_utc=iso(q['end_mjd']),setup=self.describe(ids[q['id']],q['start_mjd']),
