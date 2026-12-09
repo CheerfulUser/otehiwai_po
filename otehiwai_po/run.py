@@ -959,18 +959,21 @@ def main():
 	ap.add_argument('--results',help='root of the exposure results (otehiwai_po.results): <results>/<telescope>/<date>_<telescope>_obs.json; default <work>/observation')
 	ap.add_argument('--work',help='folder for the runner state, decision log and executor file; default the pool folder')
 	ap.add_argument('--every',type=float,default=0,help='seconds between decisions; 0 runs once')
-	ap.add_argument('--poll',type=float,default=5,help='seconds between reads of the exposure reports between decisions: '
-					'a change to the night\'s reports brings the next decision forward')
+	ap.add_argument('--poll',type=float,default=5,help='seconds between checks of the exposure reports and the weather between '
+					'decisions: a new report or weather record brings the next decision forward')
 	ap.add_argument('--source',choices=['real','sim'],help="the stream: 'real' (the telescope) or 'sim' (its simulation), read from "
 					"status/<telescope>/<source>/ and <results>/<telescope>/<source>/; 'sim' writes <out>/<telescope>/sim/ and keeps its own "
 					"state, decision log and observing record (<history>_sim). Unset: the folders without the stream level")
 	a = ap.parse_args()
 	r = Runner(a.telescope,a.pool,a.viewer,a.out,a.history,a.results,a.work,a.source)
-	def reports_changed_since(stamp):
-		try:
-			return os.stat(r.results_path()).st_mtime_ns != stamp
-		except OSError:
-			return stamp is not None
+	def stamps():   # the exposure reports and the weather: a change to either decides at once
+		out = []
+		for f in (r.results_path(),os.path.join(r.viewer,'weather_state.json')):
+			try:
+				out.append(os.stat(f).st_mtime_ns)
+			except OSError:
+				out.append(None)
+		return out
 
 	while True:
 		t = time.time()
@@ -978,14 +981,12 @@ def main():
 		print(o['utc'],o['action'],o['block'] and o['block']['name'],len(o['queue']),'queued',flush=True)
 		if not a.every:
 			break
-		# until the next decision, read the exposure reports every --poll seconds; a new report decides at once
-		try:
-			stamp = os.stat(r.results_path()).st_mtime_ns
-		except OSError:
-			stamp = None
+		# until the next decision, check the exposure reports and the weather every --poll seconds; a new report or a new
+		# weather record decides at once
+		seen = stamps()
 		while time.time() - t < a.every:
 			time.sleep(max(0,min(a.poll,a.every - (time.time() - t))))
-			if reports_changed_since(stamp):
+			if stamps() != seen:
 				break
 
 
