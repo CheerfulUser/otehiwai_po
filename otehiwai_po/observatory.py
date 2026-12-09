@@ -34,7 +34,7 @@ class Telescope():
 		self.mpc_code = s.get('mpc_code')
 		self.location = EarthLocation(lat=s['lat_deg'] * u.deg,lon=s['lon_deg'] * u.deg,height=s['height_m'] * u.m)
 		for k in ('filters','min_alt_deg','max_airmass','sun_max_alt_deg','min_moon_deg','readout_s','slew_deg_s',
-				  'settle_s','pixel_scale_arcsec','fov_deg2','max_trail_arcsec','closure','moon_slit','max_exptime_s','min_exptime_s','standard_exptimes_s','sky_flats','dome','nonsidereal_tracking','science_min_alt_deg','field_margin_deg',
+				  'settle_s','pixel_scale_arcsec','fov_deg2','max_trail_arcsec','closure','moon_slit','max_exptime_s','min_exptime_s','standard_exptimes_s','sky_flats','dome','nonsidereal_tracking','slew_axes_deg_s','science_min_alt_deg','field_margin_deg',
 				  'detector'):
 			setattr(self,k,t.get(k))
 		self.band_map = t.get('band_map') or {}
@@ -58,9 +58,16 @@ class Telescope():
 
 	def slew_time(self,alt0,az0,alt1,az1):
 		"""
-		Seconds to slew between two alt-az positions (great-circle distance over the slew rate, plus settle).
-		Works on arrays; 0 where the start is unknown (NaN).
+		Seconds to slew between two alt-az positions, plus settle: with per-axis rates (telescopes.json slew_axes_deg_s)
+		the longer of the azimuth move (the short way round) and the altitude move, which run together; otherwise the
+		great-circle distance over slew_deg_s. Works on arrays; 0 where the start is unknown (NaN).
 		"""
+		ax = getattr(self,'slew_axes_deg_s',None)
+		if ax:
+			daz = np.abs((np.asarray(az1,dtype=float) - np.asarray(az0,dtype=float) + 180.0) % 360.0 - 180.0)
+			dalt = np.abs(np.asarray(alt1,dtype=float) - np.asarray(alt0,dtype=float))
+			t = np.maximum(daz / ax['az'],dalt / ax['alt'])
+			return np.where(np.isfinite(t),t + self.settle_s,0.0)
 		d = separation(alt0,az0,alt1,az1)
 		return np.where(np.isfinite(d),d / self.slew_deg_s + self.settle_s,0.0)
 

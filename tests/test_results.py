@@ -275,3 +275,13 @@ def test_observations_outside_the_schedule_are_recorded(tmp_path):
 	assert log['manual:Orion test']['status'] == 'done' and log['fink:LSST 1 (gone from the pool)']['status'] == 'done'   # every one recorded
 	assert r.dsp.used['engineering'] > 60 and r.dsp.used['manual'] > 30
 	assert 30.0 in r.dark_times()   # and their darks are taken
+
+
+def test_moa_slews_on_its_measured_axis_rates():
+	t = Telescope('moa')
+	assert t.slew_axes_deg_s == {'az': 1.11,'alt': 1.0,'rot': 3.0}
+	assert abs(float(t.slew_time(40.0,10.0,50.0,100.0)) - 90 / 1.11) < 1e-6    # azimuth the longer move
+	assert abs(float(t.slew_time(30.0,10.0,80.0,20.0)) - 50 / 1.0) < 1e-6      # altitude the longer move
+	assert abs(float(t.slew_time(40.0,350.0,40.0,10.0)) - 20 / 1.11) < 1e-6    # the short way round through north
+	assert float(t.slew_time(np.nan,np.nan,40.0,10.0)) == 0.0
+

@@ -132,7 +132,18 @@
    "nonsidereal_tracking": false,
    "nonsidereal_note": "Ryan Ridden 2026-12-09: 'we need to test moa' (non-sidereal tracking). Until tested, moving targets on MOA are planned for sidereal tracking: each exposure capped at the trailing limit (max_trail_arcsec at the target's rate).",
    "max_trail_fwhm": 2.0,
-   "max_trail_fwhm_source": "Ryan Ridden 2026-12-09: 'trailing less than 2fwhm is fine'. A moving target may trail up to this many FWHM (the detector model's FWHM in the band) in one exposure; max_trail_arcsec only where there is no FWHM model."
+   "max_trail_fwhm_source": "Ryan Ridden 2026-12-09: 'trailing less than 2fwhm is fine'. A moving target may trail up to this many FWHM (the detector model's FWHM in the band) in one exposure; max_trail_arcsec only where there is no FWHM model.",
+   "slew_axes_deg_s": {
+    "az": 1.11,
+    "alt": 1.0,
+    "rot": 3.0
+   },
+   "slew_axes_source": "Ryan Ridden 2026-12-10: the rack is set to 1.5 deg/s in azimuth, 1.0 in altitude and 3.0 on the rotator; the fast part of the NGC 2736 slew of 2026-12-09 measured about 1.11, 1.00 and 3.00 deg/s; 'I'd use 1.11 deg/s for azimuth estimates until we measure more long slews'. A slew takes the longer of the azimuth (the short way round) and altitude moves, which run together; acceleration is not modelled, and the rotator is not used until its angle change is modelled.",
+   "slew_axes_rack_deg_s": {
+    "az": 1.5,
+    "alt": 1.0,
+    "rot": 3.0
+   }
   },
   "bc": {
    "name": "0.6 m Boller & Chivens with Octans (FLI, 2048 x 2048)",
