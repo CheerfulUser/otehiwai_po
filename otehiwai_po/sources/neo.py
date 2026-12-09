@@ -73,7 +73,7 @@ def fetch_ephemeris(name,mpc_code,mjd0,mjd1,step='10m'):
 	"""
 	q = (f'{SCOUT_URL}?tdes={name}&obs-code={mpc_code}&eph-start={Time(mjd0,format="mjd").isot[:19]}'
 		 f'&eph-stop={Time(mjd1,format="mjd").isot[:19]}&eph-step={step}')
-	e = get_json(q)
+	e = get_json(q,timeout=30)
 	out = {'mjd': [],'ra': [],'dec': []}
 	for row in e.get('eph') or []:
 		m = row.get('median',row)
@@ -161,7 +161,11 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None,rows=Non
 					continue
 		track = None
 		if cfg.get('ephemeris') == 'scout':
-			track = cached(cache_dir,f"scout_eph_{o['name']}",cfg.get('ephemeris_poll_s',cfg['poll_s']),lambda: fetch_ephemeris(o['name'],telescope.mpc_code,t0,night_mjd1) or {}) or None
+			try:   # one object's ephemeris failing (Scout slow or down) leaves it at its listed position, not the whole list out
+				track = cached(cache_dir,f"scout_eph_{o['name']}",cfg.get('ephemeris_poll_s',cfg['poll_s']),lambda: fetch_ephemeris(o['name'],telescope.mpc_code,t0,night_mjd1) or {}) or None
+			except Exception as e:
+				print(f"neo {o['name']}: no Scout ephemeris ({type(e).__name__}: {e}); at the listed position",flush=True)
+				track = None
 		rate = track_rate(track,t0) if track else o.get('rate')   # the NEOCP list gives none: the Scout track's
 		exps = exposures(telescope,bands_for(cfg,telescope),o['V'],snr_for(cfg,telescope),block_s=cfg['block_s'],rate=rate)
 		longest = max((e['exptime'] for e in exps),default=0)
