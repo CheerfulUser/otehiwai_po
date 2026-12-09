@@ -125,7 +125,7 @@ def test_dome_opens_for_dusk_flats_and_follows_the_weather(tmp_path):
 	assert before['action'] == 'idle' and 'dusk sky flats from' in before['reason'] and before['dome']['state'] == 'closed'
 	assert at(sunset + 2 / 1440)['action'] == 'open_dome'   # open for the dusk flats
 	first = Time(before['flats']['first_flat_utc']).mjd
-	assert first > sunset and sun_altaz(r.tel,first)[0] < -2   # too bright for a 1 s flat until then
+	assert first > sunset + 5 / 1440 and sun_altaz(r.tel,first)[0] < -1   # too bright for a 0.1 s flat until then
 	assert at(sunset + 2.5 / 1440)['action'] == 'idle'
 	dusk = at(first)
 	assert dusk['action'] == 'flats' and dusk['flats']['phase'] == 'dusk' and dusk['flats']['active'] == 'calibration:flats-dusk-r'
