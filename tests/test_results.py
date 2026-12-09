@@ -137,3 +137,31 @@ def test_moving_targets_tracks_in_the_schedule(tmp_path):
 	tr = out['tracks'].get('neo:N1')
 	assert tr and tr['mjd'][0] <= M0 + 0.1 <= tr['mjd'][-1] + 1e-6 and 'look:A' not in out['tracks']   # fixed targets need none
 	assert all(b - a > 15 / 1440 for a, b in zip(tr['mjd'][:-2],tr['mjd'][1:-1]))   # thinned to about 20 min
+
+
+def test_simulated_stream_kept_apart_from_the_real_one(tmp_path):
+	import os
+	from otehiwai_po.run import Runner
+	pool = {'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [],'errors': {}}
+	json.dump(pool,open(tmp_path / 'pool_moa.json','w'))
+	runs = {src: Runner('moa',str(tmp_path / 'pool_moa.json'),str(tmp_path),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'),source=src)
+			for src in ('real','sim')}
+	for r in runs.values():
+		r.load()
+	# a simulated engineering frame: read by the simulated stream only, booked to its own observing record
+	write_result(str(tmp_path / 'obs'),'moa','engineering:focus-run',1,'good',exptime_s=30,date='2026-11-30',source='sim')
+	for r in runs.values():
+		r.ingest(M0 + 0.1)
+	assert runs['sim'].dsp.used.get('engineering') == 30.0 and not runs['real'].dsp.used.get('engineering')
+	assert runs['sim'].history_path.endswith('h_sim.jsonl') and runs['real'].history_path.endswith('h.jsonl')
+	assert runs['sim'].state_path.endswith('state_moa_sim.json') and runs['real'].state_path.endswith('state_moa.json')
+	assert runs['sim'].results_path().endswith(os.path.join('moa','sim','2026-11-30_moa_obs.json'))
+	# each writes its own schedule: the simulated one under <out>/moa/sim/, marked as the simulated stream
+	from datetime import datetime, timezone
+	from astropy.time import Time
+	json.dump({'updated_utc': datetime.fromtimestamp(Time(M0 + 0.1,format='mjd').unix,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'wind_speed_kmh': 5,
+			   'wind_gust_kmh': 8,'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(tmp_path / 'weather_state.json','w'))
+	outs = {src: r.step(Time(M0 + 0.1,format='mjd').unix) for src, r in runs.items()}
+	assert outs['sim']['stream'] == 'sim' and outs['real']['stream'] == 'real'
+	assert (tmp_path / 'web' / 'moa' / 'sim' / '2026-11-30_moa_schedule.json').exists() and (tmp_path / 'web' / 'moa' / '2026-11-30_moa_schedule.json').exists()
+

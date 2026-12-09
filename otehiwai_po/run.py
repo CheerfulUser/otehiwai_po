@@ -102,14 +102,21 @@ def write_json(path,obj):
 
 
 class Runner():
-	def __init__(self,telescope,pool_path,viewer,out,history=None,results=None,work=None):
+	def __init__(self,telescope,pool_path,viewer,out,history=None,results=None,work=None,source=None):
 		self.tel = Telescope(telescope)
 		self.cfg = load_config('programmes.json')
 		self.pool_path, self.viewer, self.out = pool_path, viewer, out
 		os.makedirs(out,exist_ok=True)
 		self.work = work or os.path.dirname(os.path.abspath(pool_path))   # state, decision log, executor file
-		self.state_path = os.path.join(self.work,f'state_{self.tel.name}.json')
+		# the stream: the telescope's own reports ('real') or its simulation's ('sim'), each scheduled by its own runner;
+		# a simulated stream keeps its state, decisions, schedule and observing record apart from the real one
+		self.source = source
+		self.tag = f'{self.tel.name}_sim' if source == 'sim' else self.tel.name
+		self.state_path = os.path.join(self.work,f'state_{self.tag}.json')
 		self.history_path = history or os.path.join(out,'history.jsonl')   # observing record, shared by the telescopes
+		if source == 'sim':
+			root, ext = os.path.splitext(self.history_path)
+			self.history_path = f'{root}_sim{ext}'
 		# exposure results the telescope writes (otehiwai_po.results): <results>/<telescope>/<date>_<telescope>_obs.json
 		self.results_root = results or os.path.join(self.work,'observation')
 		self.seen_results = set()
@@ -435,8 +442,8 @@ class Runner():
 
 
 	def telemetry(self,now_s):
-		"""The telescope's status file (status/<tel>/<date>_<tel>_status.json in the site folder) when under 2 min old."""
-		p = os.path.join(self.viewer,'status',self.tel.name,f'{self.date}_{self.tel.name}_status.json')
+		"""The telescope's status file (status/<tel>[/<source>]/<date>_<tel>_status.json in the site folder) when under 2 min old."""
+		p = os.path.join(self.viewer,'status',self.tel.name,*([self.source] if self.source else []),f'{self.date}_{self.tel.name}_status.json')
 		try:
 			st = json.load(open(p))
 			return st if now_s - utc_seconds(st['utc']) <= 120 else None
@@ -566,7 +573,7 @@ class Runner():
 					   'status': r['status'],'n_exp': 1,'n_good': int(good),'open_s': t,'elapsed_s': float(r.get('exptime_s') or 0)})
 
 	def results_path(self):
-		return obs_path(self.results_root,self.tel.name,self.date)
+		return obs_path(self.results_root,self.tel.name,self.date,self.source)
 
 	def reported(self):
 		"""The running block's reported exposures: (number reported, number good, good open-shutter s, aborted)."""
@@ -593,7 +600,7 @@ class Runner():
 			if mjd > end + self.cfg['dispatch'].get('result_grace_s',600) / DAY:
 				return 'incomplete', n, ng, gs
 			return 'running'
-		p = os.path.join(self.work,f'executor_{self.tel.name}.json')
+		p = os.path.join(self.work,f'executor_{self.tag}.json')
 		if os.path.exists(p):
 			e = json.load(open(p))
 			if e.get('id') == c['id'] and e.get('status') in ('done','aborted'):
@@ -764,16 +771,17 @@ class Runner():
 							  jumped_utc=self.jumped.get(q['id']))
 						 for q in queue if q['id'] in ids],
 			   'tonight': d.log,'used_s': d.used,'exposure_results': self.exp_log[-200:],'results_file': self.results_path(),'night': self.date,'pool_built_utc': iso(self.pool_mjd),
-			   'targets': self.target_index(mjd),'calibration': calib,'flats': flats,'dome': self.dome,'dome_plan': dome_plan,
+			   'targets': self.target_index(mjd),'calibration': calib,'flats': flats,'dome': self.dome,'dome_plan': dome_plan,'stream': self.source or 'real',
 			   'programmes': {k: {'programme_id': v.get('programme_id'),'name': v.get('name')} for k, v in self.cfg['programmes'].items()
 							  if self.tel.name in v.get('telescopes',[])}}
-		os.makedirs(os.path.join(self.out,self.tel.name),exist_ok=True)
-		log = os.path.join(self.work,f'{self.date}_{self.tel.name}_decisions.jsonl')
+		folder = os.path.join(self.out,self.tel.name,*(['sim'] if self.source == 'sim' else []))
+		os.makedirs(folder,exist_ok=True)
+		log = os.path.join(self.work,f'{self.date}_{self.tag}_decisions.jsonl')
 		with open(log,'a') as f:
 			f.write(json.dumps({k: out[k] for k in ('utc','action','reason')} | {'block': self.current and self.current['id']}) + '\n')
 		out['closures'] = closures(log)   # tonight's weather closures, for the page's night timeline
 		out['tracks'] = self.tracks(mjd,([self.current['id']] if self.current else []) + [q['id'] for q in queue])
-		write_json(os.path.join(self.out,self.tel.name,f'{self.date}_{self.tel.name}_schedule.json'),out)
+		write_json(os.path.join(folder,f'{self.date}_{self.tel.name}_schedule.json'),out)
 		self.save()
 		return out
 
@@ -822,8 +830,11 @@ def main():
 	ap.add_argument('--results',help='root of the exposure results (otehiwai_po.results): <results>/<telescope>/<date>_<telescope>_obs.json; default <work>/observation')
 	ap.add_argument('--work',help='folder for the runner state, decision log and executor file; default the pool folder')
 	ap.add_argument('--every',type=float,default=0,help='seconds between decisions; 0 runs once')
+	ap.add_argument('--source',choices=['real','sim'],help="the stream: 'real' (the telescope) or 'sim' (its simulation), read from "
+					"status/<telescope>/<source>/ and <results>/<telescope>/<source>/; 'sim' writes <out>/<telescope>/sim/ and keeps its own "
+					"state, decision log and observing record (<history>_sim). Unset: the folders without the stream level")
 	a = ap.parse_args()
-	r = Runner(a.telescope,a.pool,a.viewer,a.out,a.history,a.results,a.work)
+	r = Runner(a.telescope,a.pool,a.viewer,a.out,a.history,a.results,a.work,a.source)
 	while True:
 		t = time.time()
 		o = r.step()

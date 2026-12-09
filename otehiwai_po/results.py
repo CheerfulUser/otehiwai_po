@@ -43,8 +43,9 @@ def tonight(telescope):
 	return night_date(datetime.now(timezone.utc))
 
 
-def obs_path(root,telescope,date):
-	return os.path.join(root,telescope,f'{date}_{telescope}_obs.json')
+def obs_path(root,telescope,date,source=None):
+	"""A night's results file: <root>/<telescope>[/<source>]/<date>_<telescope>_obs.json (source 'real' or 'sim')."""
+	return os.path.join(root,telescope,*([source] if source else []),f'{date}_{telescope}_obs.json')
 
 
 def load(path):
@@ -79,11 +80,12 @@ def clean(r):
 	return out
 
 
-def append(root,telescope,entries,date=None):
-	"""Append validated entries to the night's file under a lock (rewritten whole, atomically). Returns the path."""
+def append(root,telescope,entries,date=None,source=None):
+	"""Append validated entries to the night's file (source: the stream's folder, 'real' or 'sim') under a lock
+	(rewritten whole, atomically). Returns the path."""
 	rows = [clean(r) for r in entries]
 	date = date or tonight(telescope)
-	path = obs_path(root,telescope,date)
+	path = obs_path(root,telescope,date,source)
 	os.makedirs(os.path.dirname(path),exist_ok=True)
 	with open(path + '.lock','w') as lk:
 		fcntl.flock(lk,fcntl.LOCK_EX)
@@ -95,10 +97,10 @@ def append(root,telescope,entries,date=None):
 
 
 def write_result(root,telescope,block_id,exposure,status,reason=None,filter=None,exptime_s=None,start_utc=None,end_utc=None,
-				 file=None,metrics=None,date=None):
-	"""Append one exposure result to the night's file. Returns the file's path."""
+				 file=None,metrics=None,date=None,source=None):
+	"""Append one exposure result to the night's file (source: the stream's folder). Returns the file's path."""
 	return append(root,telescope,[{'block_id': block_id,'exposure': exposure,'status': status,'reason': reason,'filter': filter,
-								  'exptime_s': exptime_s,'start_utc': start_utc,'end_utc': end_utc,'file': file,'metrics': metrics}],date)
+								  'exptime_s': exptime_s,'start_utc': start_utc,'end_utc': end_utc,'file': file,'metrics': metrics}],date,source)
 
 
 def read_new(path,seen):
