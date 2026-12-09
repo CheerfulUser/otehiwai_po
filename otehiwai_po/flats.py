@@ -40,11 +40,8 @@ def pointing(telescope,mjd,zenith_offset_deg):
 	return {'alt_deg': alt,'az_deg': az,'ra_deg': float(c.ra.deg),'dec_deg': float(c.dec.deg)}
 
 
-def cloud_at(viewer,alt,az,clear):
-	"""
-	Opacity at (alt, az) on the newest all-sky cloud map (clouds/sky_planes.npz), whatever its age: the camera maps cloud
-	only at night, so in twilight the last map of the night is the best evidence. Returns (opacity or None, map time s).
-	"""
+def cloud_map(viewer,clear):
+	"""The newest all-sky cloud map (clouds/sky_planes.npz) as (sky with .sample(alt, az), map time s), or (None, None)."""
 	import os
 	from .conditions import decode_plane, sky_from_planes
 	p = os.path.join(viewer,'clouds','sky_planes.npz')
@@ -53,9 +50,19 @@ def cloud_at(viewer,alt,az,clear):
 	z = np.load(p)
 	if not len(z['utc_s']):
 		return None, None
-	sky = sky_from_planes([decode_plane(x) for x in z['plane']],z['utc_s'],float(z['zmax']),clear)
+	return sky_from_planes([decode_plane(x) for x in z['plane']],z['utc_s'],float(z['zmax']),clear), float(z['utc_s'][-1])
+
+
+def cloud_at(viewer,alt,az,clear):
+	"""
+	Opacity at (alt, az) on the newest all-sky cloud map (clouds/sky_planes.npz), whatever its age: the camera maps cloud
+	only at night, so in twilight the last map of the night is the best evidence. Returns (opacity or None, map time s).
+	"""
+	sky, t_map = cloud_map(viewer,clear)
+	if sky is None:
+		return None, None
 	op = float(sky.sample(np.array([alt]),np.array([az]))[0])
-	return (op if np.isfinite(op) else None), float(z['utc_s'][-1])
+	return (op if np.isfinite(op) else None), t_map
 
 
 def filter_order(filters,records=None):
@@ -199,11 +206,12 @@ def best_pointing(telescope,mjd,viewer,clear,nominal_deg,range_deg,step_deg,map_
 	"""
 	from astropy.time import Time
 	offs = sorted(np.arange(range_deg[0],range_deg[1] + 1e-9,step_deg),key=lambda o: (abs(o - nominal_deg),o))
-	tried, t_map = [], None
+	sky, t_map = cloud_map(viewer,clear)
+	tried = []
 	for o in offs:
 		pt = pointing(telescope,mjd,o)
-		op, t_map = cloud_at(viewer,pt['alt_deg'],pt['az_deg'],clear)
-		tried.append((float(o),op))
+		op = float(sky.sample(np.array([pt['alt_deg']]),np.array([pt['az_deg']]))[0]) if sky is not None else np.nan
+		tried.append((float(o),op if np.isfinite(op) else None))
 	tonight = t_map is not None and Time(t_map,format='unix').mjd >= map_after_mjd
 	seen = [(o,op) for o, op in tried if op is not None] if tonight else []
 	clear_ok = [(o,op) for o, op in seen if op < clear]

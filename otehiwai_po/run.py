@@ -342,7 +342,7 @@ class Runner():
 		cf = self.tel.sky_flats
 		if not cf or not cf.get('enabled'):
 			return None
-		from .flats import best_pointing, capacity, filter_order
+		from .flats import best_pointing, capacity, filter_order, pointing
 		d, n = self.dsp, int(cf.get('per_filter',10))
 		phase = 'dusk' if mjd < d.mjd0 else 'dawn'
 		start, end = (self.sunset(),d.mjd0) if phase == 'dusk' else (d.mjd1,self.sunrise())
@@ -389,12 +389,18 @@ class Runner():
 			status = 'waiting'
 		else:
 			status = 'running'
-		if status == 'running':
+		if status in ('waiting','running') and seq:
+			# the field: the cloud-free zenith offset nearest the nominal on the latest map, chosen now; each set is
+			# pointed at that offset's RA and Dec at its planned start (the field drifts with the Sun)
 			pt, op, t_map, tried, cloudy = best_pointing(self.tel,mjd,self.viewer,d.clear,cf.get('zenith_offset_deg',20.0),
 														 cf.get('zenith_offset_range_deg',[cf.get('zenith_offset_deg',20.0)] * 2),
 														 cf.get('zenith_offset_step_deg',10.0),start if phase == 'dusk' else d.mjd0)
+			for q in seq:
+				p = pointing(self.tel,Time(q['start_utc']).mjd,pt['zenith_offset_deg'])
+				q['pointing'] = {**{k: round(v,4) for k, v in p.items()},'zenith_offset_deg': pt['zenith_offset_deg'],'at_utc': q['start_utc']}
 			plan.update(pointing=pt,cloud_opacity=op,cloud_offsets=tried,
 						cloud_map_utc=datetime.fromtimestamp(t_map,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') if t_map is not None else None)
+		if status == 'running':
 			why = 'cloud over every flat field on the last cloud map' if cloudy else \
 				  'telescope closed for the weather' if dec['action'] == 'close' else None
 			if why:

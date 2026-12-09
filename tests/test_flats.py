@@ -86,6 +86,8 @@ def test_flats_then_darks_on_the_bc(tmp_path):
 	early = at(r.dsp.mjd1 + 60 / 86400)   # Sun at -12 deg: too dark for a 60 s r flat yet
 	f = early['flats']
 	assert early['action'] == 'idle' and f['status'] == 'waiting' and f['sets'][0]['fits'] == 10
+	pt = f['sequence'][0]['pointing']   # the field's RA and Dec at the set's planned start
+	assert pt['zenith_offset_deg'] == 20.0 and pt['at_utc'] == f['sequence'][0]['start_utc'] and 0 <= pt['ra_deg'] < 360 and -90 <= pt['dec_deg'] <= 90
 	first = Time(f['first_flat_utc']).mjd
 	assert first > r.dsp.mjd1 and sun_altaz(r.tel,first)[0] < -6
 	dawn = at(first)
