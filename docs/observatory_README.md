@@ -165,7 +165,8 @@ What the scheduler does with results:
 - A visit counts as done when all its exposures are good.
 - Bad exposures are taken again in a later block.
 - An `aborted` result ends the block at once.
-- Results for a block other than the running one are recorded, but do not change the running block.
+- Results for another queued block (observed out of sequence) are kept for that block: once every remaining exposure is reported, or one is `aborted`, the block is booked (done or aborted) and leaves the queue for the site's Completed or Failed list; with no further report for `result_grace_s` it is booked as incomplete. They do not change the running block.
+- While the telescope's status is live, a block ends on its reports, never at its planned end. A block the scheduler advised that the telescope never takes up is dropped unbooked after its planned end.
 
 ## Status file format (what the telescope writes)
 
@@ -181,11 +182,11 @@ One file per telescope per night, `status/<telescope>/<date>_<telescope>_status.
 |---|---|---|
 | `utc` | Yes | When this state was read (ISO UTC). The site judges staleness from it |
 | `alt_deg`, `az_deg` | Yes | Where the telescope points (deg; azimuth from north through east). The beam is drawn along this |
-| `status` | No | Free text shown in the site's telescope list, for example `tracking`, `slewing`, `parked`, `idle`. A status containing `closed` hides the beam |
+| `status` | No | Free text shown in the site's telescope list, for example `tracking`, `slewing`, `parked`, `idle`. A status containing `closed` hides the beam. The telescope's own state always takes priority over the site's weather presumption; a real telescope operating (shutter open, or not closed or parked) while the weather is beyond its limits is shown in the fault state as a warning |
 | `shutter` | No | `open` or `closed`. Draws the dome slit; without it, open unless closed |
 | `condition` | No | `nominal`, `weather` (closed for weather) or `fault` (the beam is drawn through the terrain and flagged) |
 | `closure_reason` | No | With `condition: weather`, the reason(s), for example `["wind"]` |
-| `current_target`, `block_id` | No | What it is observing (`block_id` as in the schedule) |
+| `current_target`, `block_id` | No | What it is observing (`block_id` as in the schedule). A live `block_id` of a queued block makes that block the scheduler's current target, whatever it advised; while the telescope reports it, the scheduler's other advice (abort, interrupt) is advice only and the block ends on its reports. A `current_target` outside the schedule shows as the current target on the site |
 | `ra_deg`, `dec_deg`, `filter`, `exposing` | No | Pointing (J2000), filter in the beam, whether the shutter is open for an exposure |
 
 ## Example: one MOA target, from schedule to result
