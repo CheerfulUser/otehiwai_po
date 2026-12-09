@@ -258,12 +258,15 @@ class Runner():
 			flat = str(r.get('block_id','')).startswith('calibration:flats-')
 			if (r.get('block_id') in done or flat) and r.get('status') == 'good' and r.get('exptime_s'):
 				out.add(float(r['exptime_s']))   # the science exposures reported, and every good sky flat
+		return sorted({self.standard_time(t) for t in out})
+
+	def standard_time(self,t):
+		"""A reported exposure time without the shutter's timing: the telescope's standard exposure time it is within
+		dispatch dark_match_frac of, else the time itself (to the ms)."""
 		ladder = getattr(self.tel,'standard_exptimes_s',None) or []
 		frac = self.cfg['dispatch'].get('dark_match_frac',0.01)
-		def standard(t):   # a reported time is its standard exposure time plus the shutter's timing
-			near = min(ladder,key=lambda x: abs(x - t)) if ladder else None
-			return float(near) if near is not None and abs(near - t) <= frac * near else round(t,3)
-		return sorted({standard(t) for t in out})
+		near = min(ladder,key=lambda x: abs(x - t)) if ladder else None
+		return float(near) if near is not None and abs(near - t) <= frac * near else round(float(t),3)
 
 	def flat_filters(self,phase,queue=()):
 		"""The filters to flat, in the order first used: at dawn those of tonight's completed observations, at dusk those
@@ -557,6 +560,8 @@ class Runner():
 	def ingest(self,mjd):
 		"""New exposure results: tonight's log, the observing record, and the running block's results."""
 		for r in read_new(self.results_path(),self.seen_results):
+			if r.get('exptime_s'):   # the exposure as planned, the shutter's timing taken off; the measured time kept
+				r['exptime_standard_s'] = self.standard_time(float(r['exptime_s']))
 			self.exp_log = (self.exp_log + [r])[-500:]
 			self.dsp.history.add({'kind': 'exposure','mjd': float(mjd),'telescope': self.tel.name,**{k: r.get(k) for k in
 								  ('block_id','exposure','status','reason','filter','exptime_s','start_utc','end_utc','file','metrics')}})

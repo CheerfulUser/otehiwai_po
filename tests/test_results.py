@@ -251,4 +251,5 @@ def test_reported_exposure_times_share_the_standard_darks(tmp_path):
 	for k, t in enumerate((30.0019684,30.0026843,29.998,47.0)):
 		r.exp_log.append({'block_id': 'calibration:flats-dusk-R','exposure': k + 1,'status': 'good','exptime_s': t})
 	assert r.dark_times() == [30.0,47.0]   # shutter timing shares the 30 s darks; a non-standard time keeps its own
+	assert r.standard_time(30.0019684) == 30.0 and r.standard_time(47.0) == 47.0
 
