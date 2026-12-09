@@ -241,3 +241,14 @@ def test_weather_warnings_off_only_on_the_simulated_stream(tmp_path):
 		out[src] = r.step(t.unix)
 	assert out['real']['action'] == 'close' and out['real']['weather_warnings'] is True   # the gale closes the real telescope
 	assert out['sim']['action'] != 'close' and out['sim']['weather_warnings'] is False    # the simulation keeps observing
+
+
+def test_reported_exposure_times_share_the_standard_darks(tmp_path):
+	from otehiwai_po.run import Runner
+	json.dump({'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [],'errors': {}},open(tmp_path / 'pool_moa.json','w'))
+	r = Runner('moa',str(tmp_path / 'pool_moa.json'),str(tmp_path),str(tmp_path / 'web'),str(tmp_path / 'h.jsonl'),str(tmp_path / 'obs'))
+	r.load()
+	for k, t in enumerate((30.0019684,30.0026843,29.998,47.0)):
+		r.exp_log.append({'block_id': 'calibration:flats-dusk-R','exposure': k + 1,'status': 'good','exptime_s': t})
+	assert r.dark_times() == [30.0,47.0]   # shutter timing shares the 30 s darks; a non-standard time keeps its own
+
