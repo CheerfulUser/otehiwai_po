@@ -4,11 +4,12 @@
 
 | Folder | Contents | Written by | Read by |
 |---|---|---|---|
-| `schedules/<telescope>/<date>_<telescope>_schedule.json` | The scheduler's advice for the telescope: what to observe now and the plan for the rest of the night | The scheduler (copied here every minute) | Observing computers, observers |
-| `observations/<telescope>/<date>_<telescope>_obs.json` | The result of every exposure taken | The observing computer | The scheduler (every 30 s) |
-| `status/<telescope>/<date>_<telescope>_status.json` | The telescope's live position and state: the latest only, overwritten | The telescope's control or observing computer | The site monitor (the telescope beam), via a copy every 5 s |
+| `schedules/<telescope>/<date>_<telescope>_schedule.json` | The scheduler's advice for the telescope, driven by the real stream: what to observe now and the plan for the rest of the night | The scheduler (copied here every minute) | Observing computers, observers |
+| `schedules/<telescope>/sim/<date>_<telescope>_schedule.json` | The same advice driven by the simulated stream (where a simulation runs, MOA for now) | The scheduler (copied here every minute) | The simulated telescope |
+| `observations/<telescope>/<stream>/<date>_<telescope>_obs.json` | The result of every exposure taken | The observing computer (`real`) or the simulation (`sim`) | The scheduler (every 30 s), that stream's runner |
+| `status/<telescope>/<stream>/<date>_<telescope>_status.json` | The telescope's live position and state: the latest only, overwritten | The telescope's control or observing computer (`real`) or the simulation (`sim`) | The scheduler (the dome) and the site monitor (the telescope beam), via a copy every 5 s |
 
-`<telescope>` is `moa` or `bc`. `<date>` is the **local date of the start of the night**: the night of 8-9 December 2026 is `2026-12-08` all night, including after midnight. The date changes at 13:00 local time (NZST or NZDT) every day: the night's date is the local date of the time 13 hours earlier, and the next night's schedule starts at 13:00.
+`<telescope>` is `moa` or `bc`. `<stream>` is `real` (the telescope itself) or `sim` (its simulation). Each stream has its own scheduler runner: the simulated one reads only `sim/` reports and status, writes its schedule to `schedules/<telescope>/sim/`, and keeps its own observing record, so simulated time never enters the real one. The site monitor shows either stream (its Real/Simulated toggle). `<date>` is the **local date of the start of the night**: the night of 8-9 December 2026 is `2026-12-08` all night, including after midnight. The date changes at 13:00 local time (NZST or NZDT) every day: the night's date is the local date of the time 13 hours earlier, and the next night's schedule starts at 13:00.
 
 The folder belongs to group physastr and is group-writable. Copies in `schedules/` are overwritten every minute, so do not edit them.
 
