@@ -54,7 +54,7 @@ Typical delays:
 
 ## Schedule file format
 
-One JSON object, rewritten every 30 s. Times are ISO UTC (`2026-12-08T09:40:12Z`). MJD fields carry the same times as Modified Julian Dates.
+One JSON object, rewritten every 30 s (and at once on a new exposure report or weather record). The file is updated in place, never deleted and recreated, so it is always there to open; a read that lands during an update (a few ms) can get a mix of old and new that does not parse as JSON: read it again a moment later and keep the last good copy meanwhile. Times are ISO UTC (`2026-12-08T09:40:12Z`). MJD fields carry the same times as Modified Julian Dates.
 
 ### Top level
 

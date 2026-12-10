@@ -97,8 +97,27 @@ def closures(path):
 
 
 def write_json(path,obj):
+	"""The runner's own files: a new file renamed into place, so a crash never leaves half a file."""
 	json.dump(obj,open(path + '.tmp','w'),indent=1)
 	os.replace(path + '.tmp',path)
+
+
+def update_json(path,obj):
+	"""
+	A published file (the schedule) updated in place: the same file is overwritten from the start and cut to the new
+	length, so it never disappears for readers on other machines (a rename swaps the file under a network mount, which
+	can read as missing or stale there). A read during the few ms of the write can see a mix of old and new: it fails
+	to parse, and the reader reads again.
+	"""
+	data = json.dumps(obj,indent=1).encode()
+	fd = os.open(path,os.O_WRONLY | os.O_CREAT,0o644)
+	try:
+		k = 0
+		while k < len(data):
+			k += os.pwrite(fd,data[k:],k)
+		os.ftruncate(fd,len(data))
+	finally:
+		os.close(fd)
 
 
 class Runner():
@@ -922,7 +941,7 @@ class Runner():
 			f.write(json.dumps({k: out[k] for k in ('utc','action','reason')} | {'block': self.current and self.current['id']}) + '\n')
 		out['closures'] = closures(log)   # tonight's weather closures, for the page's night timeline
 		out['tracks'] = self.tracks(mjd,([self.current['id']] if self.current else []) + [q['id'] for q in queue])
-		write_json(os.path.join(folder,f'{self.date}_{self.tel.name}_schedule.json'),out)
+		update_json(os.path.join(folder,f'{self.date}_{self.tel.name}_schedule.json'),out)
 		self.save()
 		return out
 
