@@ -973,6 +973,9 @@ def main():
 	ap.add_argument('--every',type=float,default=0,help='seconds between decisions; 0 runs once')
 	ap.add_argument('--poll',type=float,default=5,help='seconds between checks of the exposure reports and the weather between '
 					'decisions: a new report or weather record brings the next decision forward')
+	ap.add_argument('--phase',type=float,help='run each poll and decision at this many seconds past a multiple of --poll on the wall '
+					'clock (mjo_feeds feed_slots.sh), so the runner keeps its own slot apart from the feeds that write and read the '
+					'same files; unset: --poll after the last check')
 	ap.add_argument('--source',choices=['real','sim'],help="the stream: 'real' (the telescope) or 'sim' (its simulation), read from "
 					"status/<telescope>/<source>/ and <results>/<telescope>/<source>/; 'sim' writes <out>/<telescope>/sim/ and keeps its own "
 					"state, decision log and observing record (<history>_sim). Unset: the folders without the stream level")
@@ -987,6 +990,14 @@ def main():
 				out.append(prev[k] if prev else None)
 		return out
 
+	def wait():   # until the next check: this runner's slot (--phase), else --poll from now
+		if a.phase is None:
+			time.sleep(max(0,min(a.poll,a.every - (time.time() - t))))
+		else:
+			time.sleep(a.poll - ((time.time() - a.phase) % a.poll))
+
+	if a.every and a.phase is not None:
+		time.sleep(a.poll - ((time.time() - a.phase) % a.poll))
 	while True:
 		t = time.time()
 		o = r.step()
@@ -996,8 +1007,8 @@ def main():
 		# until the next decision, check the exposure reports and the weather every --poll seconds; a new report or a new
 		# weather record decides at once
 		seen = stamps()
-		while time.time() - t < a.every:
-			time.sleep(max(0,min(a.poll,a.every - (time.time() - t))))
+		while time.time() - t < a.every - (a.poll / 2 if a.phase is not None else 0):
+			wait()
 			now = stamps(seen)
 			if now != seen:
 				break
