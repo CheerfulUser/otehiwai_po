@@ -130,6 +130,7 @@ class Runner():
 		self.dsp = None
 		self.pool_mjd = None
 		self.date = None
+		self.held = {}           # the last good read of each live file (weather, cloud maps, telemetry): an unstable feed keeps it
 		self.current = None
 		self.last = None
 		self.prev_order = None   # request ids of the previous step's block and queue, in order
@@ -147,7 +148,7 @@ class Runner():
 		try:
 			w = json.load(open(os.path.join(self.viewer,'weather_state.json')))
 			t = utc_seconds(w['updated_utc'])
-		except (OSError,ValueError,KeyError):
+		except (OSError,ValueError,KeyError):   # missing or mid-write: nothing new
 			return
 		if (w.get('rain_rate_mm_h') or 0) > 0:
 			self.last['rain'] = max(self.last.get('rain') or 0,t)
@@ -158,7 +159,13 @@ class Runner():
 		"""
 		(Re)builds the dispatcher when the pool changes or a new night starts; keeps tonight's progress.
 		"""
-		p = json.load(open(self.pool_path))
+		try:
+			p = json.load(open(self.pool_path))
+		except (OSError,ValueError) as e:   # missing or mid-write: keep the dispatcher there is (none yet: try next step)
+			if self.dsp is None:
+				raise
+			print(f'pool {self.pool_path} not read: {e}',flush=True)
+			return
 		if self.dsp is not None and p['built_mjd'] == self.pool_mjd and p['date'] == self.date:
 			return
 		m0, m1 = p['night_mjd']
@@ -461,9 +468,12 @@ class Runner():
 		p = os.path.join(self.viewer,'status',self.tel.name,*([self.source] if self.source else []),f'{self.date}_{self.tel.name}_status.json')
 		try:
 			st = json.load(open(p))
-			return st if now_s - utc_seconds(st['utc']) <= 120 else None
-		except (OSError,ValueError,KeyError):
-			return None
+			utc_seconds(st['utc'])
+			self.held['telemetry'] = (p,st)
+		except (OSError,ValueError,KeyError):   # missing or mid-write: the last good read of this file
+			h = self.held.get('telemetry')
+			st = h[1] if h and h[0] == p else None
+		return st if st and now_s - utc_seconds(st['utc']) <= 120 else None
 
 	def dome_update(self,now_s,mjd):
 		"""The dome's state now: the telescope's reported shutter when its status is live, else the moves advised (a move
@@ -813,7 +823,7 @@ class Runner():
 		d = self.dsp
 		self.update_last(now_s)
 		cond = live_conditions(self.viewer,self.tel.closure,now_s,**{k: self.cfg['dispatch'][k] for k in ('weather_max_age_s','sky_max_age_s')},
-							   clear=d.clear,last=self.last,standdown=standdowns(self.cfg))
+							   clear=d.clear,last=self.last,standdown=standdowns(self.cfg),held=self.held)
 		if not self.weather_warnings:   # simulated stream with weather warnings off: the weather never closes it (cloud still counts)
 			cond = Conditions(True,[],cond.sky,cond.weather,cond.utc_s)
 		self.ingest(mjd)
@@ -968,13 +978,13 @@ def main():
 					"state, decision log and observing record (<history>_sim). Unset: the folders without the stream level")
 	a = ap.parse_args()
 	r = Runner(a.telescope,a.pool,a.viewer,a.out,a.history,a.results,a.work,a.source)
-	def stamps():   # the exposure reports and the weather: a change to either decides at once
+	def stamps(prev=None):   # the exposure reports and the weather: a change to either decides at once
 		out = []
-		for f in (r.results_path(),os.path.join(r.viewer,'weather_state.json')):
+		for k, f in enumerate((r.results_path(),os.path.join(r.viewer,'weather_state.json'))):
 			try:
 				out.append(os.stat(f).st_mtime_ns)
-			except OSError:
-				out.append(None)
+			except OSError:   # momentarily missing (the feed replacing it): not a change
+				out.append(prev[k] if prev else None)
 		return out
 
 	while True:
@@ -988,7 +998,8 @@ def main():
 		seen = stamps()
 		while time.time() - t < a.every:
 			time.sleep(max(0,min(a.poll,a.every - (time.time() - t))))
-			if stamps() != seen:
+			now = stamps(seen)
+			if now != seen:
 				break
 
 

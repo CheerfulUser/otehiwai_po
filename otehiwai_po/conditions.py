@@ -180,26 +180,37 @@ def assumed_clear():
 	return Conditions(True,['projection: open and clear assumed'])
 
 
-def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300,clear=0.3,last=None,standdown=None):
+def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300,clear=0.3,last=None,standdown=None,held=None):
 	"""
 	Conditions from the site monitor's live files: weather_state.json and clouds/sky_planes.npz (recent plane
 	maps written by mjo_feeds live_clouds). Weather missing or stale closes the telescope. last: {'rain', 'wind'} times
-	(s) the limits were last exceeded, for the stand-downs in standdown.
+	(s) the limits were last exceeded, for the stand-downs in standdown. held: a dict kept by the caller with the last
+	good read of each file ('weather', 'planes'); a file that is momentarily missing or mid-write is taken from it, so
+	an unstable feed never reads as no weather; its age still comes from its own time stamp.
 	"""
+	held = {} if held is None else held
 	try:
 		w = json.load(open(os.path.join(viewer,'weather_state.json')))
-		age = now_s - utc_seconds(w['updated_utc'])
+		utc_seconds(w['updated_utc'])
+		held['weather'] = w
 	except (OSError,ValueError,KeyError):
+		w = held.get('weather')
+	if w is None:
 		return Conditions(False,['weather state unreadable'])
+	age = now_s - utc_seconds(w['updated_utc'])
 	if age > weather_max_age_s:
 		return Conditions(False,[f'weather state {age:.0f} s old'],weather=w)
 	since = {k: None if v is None else now_s - v for k, v in (last or {}).items()}
 	ok, reasons = weather_open(w,closure,since,standdown)
 	sky = None
 	p = os.path.join(viewer,'clouds','sky_planes.npz')
-	if os.path.exists(p):
-		z = np.load(p)
-		t = z['utc_s']
+	try:
+		with np.load(p) as z:
+			held['planes'] = ([decode_plane(x) for x in z['plane']],np.array(z['utc_s']),float(z['zmax']))
+	except Exception:   # missing or mid-write: the last good maps
+		pass
+	if held.get('planes') is not None:
+		planes, t, zmax = held['planes']
 		if len(t) and now_s - t[-1] <= sky_max_age_s:
-			sky = sky_from_planes([decode_plane(x) for x in z['plane']],t,float(z['zmax']),clear)
+			sky = sky_from_planes(planes,t,zmax,clear)
 	return Conditions(ok,reasons,sky,w,now_s)
