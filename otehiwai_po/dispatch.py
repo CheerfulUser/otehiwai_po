@@ -24,13 +24,15 @@ DAY = 86400.0
 
 
 class Dispatcher():
-	def __init__(self,telescope,requests,mjd0,mjd1,programmes=None,step_s=None,history=None):
+	def __init__(self,telescope,requests,mjd0,mjd1,programmes=None,step_s=None,history=None,sat_catalog=None):
 		"""
 		Dispatcher for one telescope and night (mjd0 to mjd1) over a list of requests. history (History) holds the
-		successful visits of earlier nights; visits completed tonight are appended to it.
+		successful visits of earlier nights; visits completed tonight are appended to it. sat_catalog (SatelliteCatalog)
+		enables live satellite streak avoidance and contamination flagging.
 		"""
 		self.tel = telescope if isinstance(telescope,Telescope) else Telescope(telescope)
 		self.cfg = programmes or load_config('programmes.json')
+		self.sat_catalog = sat_catalog
 		d = self.cfg.get('dispatch',{})
 		self.step_s = step_s or d.get('step_s',60)
 		# cloud: a line of sight is usable up to max_extinction_mag of cloud extinction (opacity = 1 - transmission);
@@ -296,6 +298,15 @@ class Dispatcher():
 		cp = self.cloud_plan(i,ext)
 		return [(f,cp[f]['exptime'] if f in cp else t) for f, t in self.exps[i][self.p[i]:]]
 
+	def aurora_mask(self,alt,az,cond):
+		"""Boolean mask of lines of sight inside an active southern auroral avoidance zone, and whether ToOs are exempt."""
+		z = cond.aurora_avoid_zone() if hasattr(cond,'aurora_avoid_zone') else None
+		if z is None:
+			return np.zeros(np.shape(alt),dtype=bool), True
+		az0, az1, max_alt = z['az_min_deg'], z['az_max_deg'], z['max_alt_deg']
+		in_az = ((az >= az0) & (az <= az1)) if az0 <= az1 else ((az >= az0) | (az <= az1))
+		return (in_az & (alt < max_alt)), bool(z.get('allow_too',True))
+
 	def candidates(self,mjd,cond,exclude=()):
 		"""
 		Feasibility and merit of every request at mjd under the conditions. Returns (feasible, merit, info).
@@ -340,6 +351,10 @@ class Dispatcher():
 		need = {'exposure+readout': self.next_exp * scale + self.tel.readout_s,'exposure': self.next_exp * scale,'none': np.zeros_like(self.next_exp)}[gate]
 		next_ok = ~(cm * 60.0 < need)   # forecast clear long enough (or no forecast)
 		feasible = fits & active & clear_now & next_ok & cond.open
+		in_aurora, allow_too = self.aurora_mask(alt,az,cond)
+		iprio = self.cfg.get('dispatch',{}).get('interrupt_priority',0)
+		aurora_blocked = in_aurora & (~(self.prio <= iprio) if allow_too else True)
+		feasible &= ~aurora_blocked
 		slew = self.tel.slew_time(self.pointing[0],self.pointing[1],alt,az)
 		fchange = np.array([self.tel.filter_time(self.filter,e[j][0]) for e, j in zip(self.exps,self.p)])
 		over = slew + fchange
@@ -356,7 +371,7 @@ class Dispatcher():
 		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share * weight * cadw * pw * ww * (1 + n_extra)
 		self._eligible = eligible
 		info = {'opacity': op,'extinction_mag': ext,'exp_scale': scale,'duration_s': dur,'clear_min': cm,'p_clear': p_clear,'overhead_s': over,'urgency': urg,'alt': alt,'az': az,
-				'share': share,'weight': weight,'cadence_weight': cadw,'priority_weight': pw,'window_weight': ww}
+				'share': share,'weight': weight,'cadence_weight': cadw,'priority_weight': pw,'window_weight': ww,'aurora_blocked': aurora_blocked}
 		return feasible, merit, info
 
 	def later_nights(self):
@@ -445,11 +460,89 @@ class Dispatcher():
 				break
 		return int(np.argmax(np.where(pick,m,-np.inf))), info
 
+	def evaluate_satellites(self,blk):
+		"""
+		Check sunlit satellite crossings across a planned block's FoV and exposures. Attaches
+		possible_satellite_contamination, satellite_crossings, satellite_avoided, and satellite_hold_s to blk, and
+		returns the check dict (with 'blocked' True when avoidance is on and a bright streak cannot be cleared by a short
+		shutter hold).
+		"""
+		scfg = (self.cfg.get('dispatch',{}) or {}).get('satellites') or {}
+		if self.sat_catalog is None or not scfg.get('enabled',True):
+			blk.update(possible_satellite_contamination=False,satellite_crossings=[],satellite_avoided=[],satellite_hold_s=0.0)
+			return {'blocked': False,'hold_s': 0.0}
+		from .satellites import check_block_satellites
+		r = self.requests[blk['i']]
+		mjd_open = blk['start_mjd'] + blk['overhead_s'] / DAY
+		if blk.get('pointing') and blk['pointing'][0] is not None:
+			ra_deg, dec_deg = float(blk['pointing'][0]), float(blk['pointing'][1])
+		else:
+			ra_deg, dec_deg = (float(x[0]) for x in positions(r,[mjd_open]))
+		rate_ra_s = rate_dec_s = 0.0
+		if 'track' in r and bool((r.get('meta') or {}).get('needs_nonsidereal')) and self.tel.nonsidereal_tracking:
+			ra1, dec1 = (float(x[0]) for x in positions(r,[mjd_open + 60.0 / DAY]))
+			rate_ra_s = ((ra1 - ra_deg + 180.0) % 360.0 - 180.0) * np.cos(np.radians(dec_deg)) * 3600.0 / 60.0
+			rate_dec_s = (dec1 - dec_deg) * 3600.0 / 60.0
+		excl_nid = (r.get('meta') or {}).get('norad_id')
+		avoid_on = bool(scfg.get('avoid',True))
+		max_hold = float(scfg.get('max_hold_s',25.0)) if avoid_on else 0.0
+		res = check_block_satellites(
+			self.sat_catalog,self.tel,ra_deg,dec_deg,mjd_open,blk['exposures'],
+			avoid_snr=float(scfg.get('avoid_streak_snr',50.0)),
+			flag_snr=float(scfg.get('flag_streak_snr',0.25)),
+			record_all_sunlit=bool(scfg.get('record_all_sunlit',True)),
+			margin_deg=float(scfg.get('margin_deg',0.08)),
+			max_hold_s=max_hold,
+			target_rate_ra_s=rate_ra_s,target_rate_dec_s=rate_dec_s,
+			exclude_norad=excl_nid
+		)
+		if res['blocked'] and avoid_on:
+			return res
+		hold = float(res['hold_s']) if avoid_on else 0.0
+		if hold > 0.0:
+			blk['overhead_s'] = float(blk['overhead_s']) + hold
+		blk.update(
+			possible_satellite_contamination=bool(res['possible_satellite_contamination']),
+			satellite_crossings=res['all_crossings'],
+			satellite_avoided=res.get('avoided_crossings',[]),
+			satellite_hold_s=hold
+		)
+		return dict(res,blocked=False)
+
+	def _select_block(self,mjd,cond,exclude=(),only_prio=None):
+		"""
+		Pick the highest-ranked feasible block at mjd, skipping candidates blocked by an unavoidable bright satellite
+		streak (up to 8 candidates) when live satellite avoidance is active. Returns (block_or_None, info, sat_blocked).
+		"""
+		excl = set(exclude)
+		sat_blocked = False
+		last_info = {}
+		for _ in range(8):
+			b, info = self.best(mjd,cond,exclude=excl)
+			last_info = info
+			if b is None:
+				break
+			if only_prio is not None and self.prio[b] != only_prio:
+				return None, info, False
+			blk = self.block(b,mjd,info)
+			if self._projecting or self.sat_catalog is None:
+				blk.setdefault('possible_satellite_contamination',False)
+				blk.setdefault('satellite_crossings',[])
+				blk.setdefault('satellite_avoided',[])
+				blk.setdefault('satellite_hold_s',0.0)
+				return blk, info, False
+			res = self.evaluate_satellites(blk)
+			if not res.get('blocked'):
+				return blk, info, sat_blocked
+			sat_blocked = True
+			excl.add(self.requests[b]['id'])
+		return None, last_info, sat_blocked
+
 	def decide(self,mjd,cond,current=None):
 		"""
-		The decision at mjd: 'close' (weather), 'continue' the current block, 'abort' it (cloud on the target),
-		'interrupt' it for a target of opportunity, 'start' a block, or 'idle'. current: the running block as
-		returned by a previous 'start' (with its index 'i'), or None.
+		The decision at mjd: 'close' (weather), 'continue' the current block, 'abort' it (cloud or southern aurora on
+		the target), 'interrupt' it for a target of opportunity, 'start' a block, or 'idle'. current: the running block
+		as returned by a previous 'start' (with its index 'i'), or None.
 		"""
 		if not cond.open:
 			return {'action': 'close','reasons': cond.reasons}
@@ -457,7 +550,8 @@ class Dispatcher():
 			return {'action': 'idle','reason': 'outside the night (Sun above the telescope limit)'}
 		if current is not None:
 			j = current['i']
-			op = cond.opacity(self.alt[j:j + 1,self.grid.index(mjd)],self.az[j:j + 1,self.grid.index(mjd)])
+			k_idx = self.grid.index(mjd)
+			op = cond.opacity(self.alt[j:j + 1,k_idx],self.az[j:j + 1,k_idx])
 			ext = float(self.extinction_scale(op)[0][0])
 			if self.standby[j]:
 				if not self.reaches(j,ext):
@@ -466,19 +560,29 @@ class Dispatcher():
 				return {'action': 'abort','reason': f'cloud on target ({ext:.2f} mag extinction)'}
 			if self.handover[j] and self.small_blocked(j,ext):
 				return {'action': 'abort','reason': f"cloud too thick for the target's S/N ({ext:.2f} mag extinction): handed to {self.requests[j]['handover']}"}
+			in_aur, allow_too = self.aurora_mask(self.alt[j:j + 1,k_idx],self.az[j:j + 1,k_idx],cond)
+			iprio = self.cfg.get('dispatch',{}).get('interrupt_priority',0)
+			if in_aur[0] and not (allow_too and self.prio[j] <= iprio):
+				return {'action': 'abort','reason': f'aurora in southern sky (alt {self.alt[j,k_idx]:.0f} deg, az {self.az[j,k_idx]:.0f} deg)'}
 			if self.prio[j] != 0:
-				b, info = self.best(mjd,cond,exclude=(self.requests[j]['id'],))
-				if b is not None and self.prio[b] == 0:
-					return dict(self.block(b,mjd,info),action='interrupt',reason=f"target of opportunity {self.requests[b]['name']}")
+				blk_too, _, _ = self._select_block(mjd,cond,exclude=(self.requests[j]['id'],),only_prio=0)
+				if blk_too is not None:
+					return dict(blk_too,action='interrupt',reason=f"target of opportunity {blk_too['name']}")
 			return {'action': 'continue'}
-		b, info = self.best(mjd,cond)
-		if b is None:
-			if not self._projecting and cond.sky is not None:   # would a clear sky have given a target? then cloud keeps it idle
+		blk, info, sat_blocked = self._select_block(mjd,cond)
+		if blk is None:
+			if sat_blocked:
+				return {'action': 'idle','reason': 'bright satellite crossing observable target field'}
+			if not self._projecting:
 				from .conditions import Conditions
-				if self.best(mjd,Conditions(True,[],None,cond.weather,cond.utc_s))[0] is not None:
-					return {'action': 'idle','reason': 'cloud over every observable target'}
+				if hasattr(cond,'aurora_avoid_zone') and cond.aurora_avoid_zone() is not None:
+					if self.best(mjd,Conditions(True,[],cond.sky,cond.weather,cond.utc_s,aurora=None))[0] is not None:
+						return {'action': 'idle','reason': 'aurora active: observable targets in southern avoidance zone'}
+				if cond.sky is not None:   # would a clear sky have given a target? then cloud keeps it idle
+					if self.best(mjd,Conditions(True,[],None,cond.weather,cond.utc_s,aurora=getattr(cond,'aurora',None)))[0] is not None:
+						return {'action': 'idle','reason': 'cloud over every observable target'}
 			return {'action': 'idle'}
-		return dict(self.block(b,mjd,info),action='start')
+		return dict(blk,action='start')
 
 	def block(self,b,mjd,info):
 		r = self.requests[b]
@@ -511,11 +615,18 @@ class Dispatcher():
 		if good_s is None:   # without the telescope's report: the block's exposure times pro rata
 			good_s = sum(e[1] for e in exps) * (got / n_done if n_done else 0)
 		self.used[r['programme']] = self.used.get(r['programme'],0) + good_s
+		crossings = [c for c in (blk.get('satellite_crossings') or []) if int(c.get('exposure',1)) <= max(int(n_done),0)]
+		contam = len(crossings) > 0
+		hold_s = float(blk.get('satellite_hold_s') or 0.0)
+		avoided = list(blk.get('satellite_avoided') or [])
 		if not self._projecting:
-			self.history.add({'kind': 'block','mjd': float(end_mjd),'start_mjd': float(blk['start_mjd']),'telescope': self.tel.name,
-							  'programme': r['programme'],'key': target_key(r),'id': r['id'],'name': r['name'],'status': status,
-							  'n_exp': int(n_done),'n_good': int(got),'open_s': float(good_s),
-							  'elapsed_s': float((end_mjd - blk['start_mjd']) * DAY)})
+			hrec = {'kind': 'block','mjd': float(end_mjd),'start_mjd': float(blk['start_mjd']),'telescope': self.tel.name,
+					'programme': r['programme'],'key': target_key(r),'id': r['id'],'name': r['name'],'status': status,
+					'n_exp': int(n_done),'n_good': int(got),'open_s': float(good_s),
+					'elapsed_s': float((end_mjd - blk['start_mjd']) * DAY)}
+			if contam or hold_s > 0 or avoided:
+				hrec.update(possible_satellite_contamination=contam,satellite_crossings=crossings,satellite_hold_s=hold_s)
+			self.history.add(hrec)
 		self.progress[r['id']] = self.progress.get(r['id'],0) + got
 		if self.progress[r['id']] >= self.n_exp[blk['i']]:
 			self.done[r['id']] = self.done.get(r['id'],0) + 1
@@ -540,7 +651,9 @@ class Dispatcher():
 			self.filter = exps[-1][0]
 		self.log.append({'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
 						 'start_mjd': blk['start_mjd'],'end_mjd': end_mjd,'n_exp': n_done,'n_good': got,'open_s': sum(e[1] for e in exps),'good_s': good_s,
-						 'status': status,'visits_done': self.done.get(r['id'],0)})
+						 'status': status,'visits_done': self.done.get(r['id'],0),
+						 'possible_satellite_contamination': contam,'satellite_crossings': crossings,
+						 'satellite_hold_s': hold_s,'satellite_avoided': avoided})
 
 	def visit_done(self,r,end_mjd,n_good):
 		"""A successful visit: tonight's cadence state, and the history unless this is a projection."""

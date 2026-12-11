@@ -244,6 +244,39 @@
    "time_limit_start": null,
    "programme_id": "MJO-T04"
   },
+  "satellite": {
+   "name": "Earth satellite photometry and astrometry",
+   "programme_id": "MJO-T05",
+   "telescopes": [
+    "moa",
+    "bc"
+   ],
+   "too": false,
+   "priority": 2,
+   "targets": [],
+   "max_passes_per_target": 2,
+   "max_nonsidereal_rate_arcsec_min": 3600.0,
+   "ambush_lead_s": 90.0,
+   "ambush_window_s": 120.0,
+   "snr": 10,
+   "count": 3,
+   "filters": [
+    "R"
+   ],
+   "telescope_filters": {
+    "moa": [
+     "R"
+    ],
+    "bc": [
+     "r"
+    ]
+   },
+   "share": null,
+   "weight": 1.0,
+   "time_limit_h": null,
+   "time_limit_start": null,
+   "note": "Target known Earth satellites for photometric and astrometric observations. Targets are NORAD catalogue IDs in 'targets' (or JSON requests with 'norad_id' dropped into inbox). Slow / high-orbit satellites within max_nonsidereal_rate_arcsec_min on telescopes with nonsidereal_tracking (B&C) track along their topocentric ephemeris; fast LEO satellites (or MOA) use sidereal point-and-wait ('ambush') blocks across pass culmination."
+  },
   "engineering": {
    "name": "Unscheduled engineering observations",
    "programme_id": "MJO-E00",
@@ -278,6 +311,21 @@
  "dispatch": {
   "weather_max_age_s": 600,
   "sky_max_age_s": 300,
+  "aurora_max_age_s": 900,
+  "quake_max_age_s": 300,
+  "quake_requires_human_approval": true,
+  "quake_note": "Live quake_state.json and quake_latch.json poll GNS Science GeoNet Rapid API v2 (/quake?MMI=3 every 10 s and /intensity?type=measured strong-motion sensors). Closure latches immediately ahead of all weather rules when Dowrick & Rhoades (2005, Bull. NZSEE 38(4), 185-214) predicted regional MMI around Mt John reaches >= 5.5, when GeoNet strong-motion sensors measure MMI >= 5.5 within 50 km or >= 6.0 within 150 km of Mt John, or when GeoNet reports a regional MMI >= 6 (M >= 4.8) earthquake within 150 km. Once latched, telescopes do not reopen automatically on a timer or across night boundaries; reactivation requires physical inspection and explicit staff sign-off via mjo_feeds/earthquakes.py --approve --by '<Staff Name>'.",
+  "aurora_note": "Live aurora_state.json combines NOAA SWPC OVATION Prime, Southern Hemispheric Power and Kp with the MJO all-sky camera's lunar-detrended south-minus-north R/B and G/B excess (calibrated on 548 archive nights: 0 false positives on 292 quiet nights at >= 5 sigma). While active, non-ToO targets in the southern avoidance wedge (az 120-240 deg below avoid_zone.max_alt_deg, 25-60 deg scaled by intensity and camera top altitude) are deferred and running non-ToO blocks inside the wedge are aborted.",
+  "satellites": {
+   "enabled": true,
+   "avoid": true,
+   "avoid_streak_snr": 50.0,
+   "flag_streak_snr": 0.25,
+   "record_all_sunlit": true,
+   "max_hold_s": 25.0,
+   "margin_deg": 0.08,
+   "note": "Per-PSF-element streak S/N uses dwell_s = min(exptime_s, 1.0645 * FWHM / rate_arcsec_s) in the telescope's detector model. Streaks with streak_snr >= avoid_streak_snr (50: bright naked-eye LEOs V <= 4-5.5 or slow high-orbit movers leaving >500 ADU/px wings) are avoided via a short shutter delay (<= max_hold_s) for fast movers or by deferring the candidate while a slow bright satellite crosses; lower-brightness streaks (e.g. V ~ 8 LEO constellations at ~0.5 deg/s, streak_snr ~ 5 on B&C and ~ 21 on MOA) proceed and flag the block and affected exposures with possible_satellite_contamination and crossing satellite metadata."
+  },
   "advice_max_age_s": 60,
   "advice_note": "The schedule file is the telescope's stopping signal: advice older than advice_max_age_s (past its valid_until_utc) counts as close. It is rewritten every 30 s and copied to the observatory folder every 5 s.",
   "age_source": "mjo_feeds telescope_usage.py WEATHER_TOL_S and CLOUD_TOL_S",

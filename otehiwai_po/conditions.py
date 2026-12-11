@@ -16,13 +16,126 @@ def utc_seconds(utc):
 	return datetime.fromisoformat(utc.replace('Z','+00:00')).replace(tzinfo=timezone.utc).timestamp()
 
 
-def weather_open(state,closure,since=None,standdown=None):
+def _norm_quake_reasons(raw_list,await_approval=True):
+	out = []
+	for r in raw_list or ():
+		if not r:
+			continue
+		s = str(r)
+		if not s.startswith('earthquake'):
+			s = f'earthquake {s}'
+		if await_approval and 'approval' not in s.lower():
+			s = f'{s} — awaiting human check and approval'
+		out.append(s)
+	return out or ['earthquake regional-damage closure — awaiting human check and approval']
+
+
+def quake_reasons(quake,quake_latch=None):
 	"""
-	Whether the weather state (wind_speed_kmh, wind_gust_kmh, humidity_pct, rain_rate_mm_h) is inside the closure
-	limits. Returns (open, reasons). A limit whose value is missing closes the telescope. Stand-downs: since
-	{'rain': s, 'wind': s} (seconds since the rain rate last read above zero, and since the wind or gust last read above
-	its limit; None when not on record) and standdown {'rain': s, 'wind': s} keep the telescope closed after the limit
-	is back within range, each listed as its own reason in that reason's place (rain, wind, humidity).
+	Emergency seismic closure reasons from live GNS GeoNet quake_state.json and the persisted human-approval safety
+	latch. Ranked ahead of every weather limit; never clears on a timer without explicit human approval.
+	"""
+	if isinstance(quake,dict) and quake.get('close'):
+		raw = quake.get('reasons') or [quake.get('summary') or 'regional-damage closure']
+		return _norm_quake_reasons(raw,await_approval=True)
+	if isinstance(quake_latch,dict) and quake_latch.get('active'):
+		ev = quake_latch.get('trigger_event')
+		raw = quake_latch.get('reasons')
+		if not raw and isinstance(ev,dict) and ev.get('magnitude') is not None:
+			raw = [f"earthquake M{ev['magnitude']:.1f} {ev.get('locality','regional event')}"]
+		return _norm_quake_reasons(raw,await_approval=True)
+	return []
+
+
+def quake_latch_from_viewer(viewer,now_s,days=14):
+	"""
+	Seed the human-approval seismic latch from viewer/quake_latch.json and history/<date>_quake.jsonl across the last
+	days so a runner starting after an unapproved earthquake stays locked closed.
+	"""
+	latch = {'active': False,'trigger_utc': None,'reasons': [],'trigger_event': None,'last_approval': None}
+	history = os.path.join(viewer,'history')
+	for k in range(days,-1,-1):
+		d = datetime.fromtimestamp(now_s - k * 86400,timezone.utc).strftime('%Y-%m-%d')
+		pq = os.path.join(history,f'{d}_quake.jsonl')
+		if not os.path.exists(pq):
+			continue
+		for line in open(pq):
+			try:
+				r = json.loads(line)
+				st = r.get('state') or {}
+				t = utc_seconds(r['t'])
+			except (ValueError,KeyError):
+				continue
+			if t > now_s:
+				continue
+			latch = update_quake_latch(latch,st,now_s)
+	lp = os.path.join(viewer,'quake_latch.json')
+	if os.path.exists(lp):
+		try:
+			raw = json.load(open(lp))
+			if raw.get('latched'):
+				t_iso = raw.get('trigger_utc') or raw.get('latched_utc')
+				if not t_iso or utc_seconds(t_iso) <= now_s:
+					latch = {
+						'active': True,
+						'trigger_utc': t_iso,
+						'reasons': list(raw.get('trigger_reasons') or []),
+						'trigger_event': raw.get('trigger_event'),
+						'last_approval': None
+					}
+		except (OSError,ValueError,KeyError):
+			pass
+	return latch
+
+
+def update_quake_latch(latch,quake,now_s):
+	"""
+	Advance the runner's persisted earthquake human-approval latch given a quake_state dict. Locks on any close == True
+	state; clears ONLY when close == False AND last_approval records a human approver (--by) with approved_utc at or
+	after the latched trigger_utc.
+	"""
+	cur = dict(latch) if isinstance(latch,dict) else {'active': False,'trigger_utc': None,'reasons': [],'trigger_event': None,'last_approval': None}
+	if not isinstance(quake,dict):
+		return cur
+	if quake.get('close'):
+		t_iso = quake.get('last_trigger_utc') or quake.get('latched_utc') or quake.get('updated_utc')
+		try:
+			if t_iso and utc_seconds(t_iso) > now_s + 5:
+				return cur
+		except ValueError:
+			pass
+		prev_t = cur.get('trigger_utc')
+		if prev_t and t_iso:
+			try:
+				if utc_seconds(prev_t) > utc_seconds(t_iso):
+					t_iso = prev_t
+			except ValueError:
+				pass
+		return {
+			'active': True,
+			'trigger_utc': t_iso,
+			'reasons': list(quake.get('reasons') or cur.get('reasons') or []),
+			'trigger_event': quake.get('trigger_event') or cur.get('trigger_event'),
+			'last_approval': None
+		}
+	if cur.get('active'):
+		app = quake.get('last_approval')
+		if isinstance(app,dict) and str(app.get('approved_by') or '').strip() and app.get('approved_utc'):
+			try:
+				app_s = utc_seconds(app['approved_utc'])
+				trig_s = utc_seconds(cur['trigger_utc']) if cur.get('trigger_utc') else 0.0
+				if trig_s <= app_s <= now_s + 5:
+					return {'active': False,'trigger_utc': None,'reasons': [],'trigger_event': None,'last_approval': app}
+			except ValueError:
+				pass
+	return cur
+
+
+def weather_open(state,closure,since=None,standdown=None,quake=None,quake_latch=None):
+	"""
+	Whether the seismic and weather state (quake_state, quake_latch, wind_speed_kmh, wind_gust_kmh, humidity_pct,
+	rain_rate_mm_h) is inside the closure limits. Returns (open, reasons). An active regional-damage earthquake or
+	unapproved post-quake safety latch closes ahead of all weather limits; rain and wind use timed stand-downs.
 	"""
 	since, standdown = since or {}, standdown or {}
 
@@ -30,7 +143,7 @@ def weather_open(state,closure,since=None,standdown=None):
 		s, sd = since.get(kind), standdown.get(kind,0)
 		return [f'{kind} stand-down ({s / 60:.0f} of {sd / 60:.0f} min since {what})'] if s is not None and s < sd else []
 
-	reasons = []   # in closure priority: rain, then wind, then humidity (cloud, the lowest, is judged per target)
+	reasons = quake_reasons(quake,quake_latch)   # highest priority: regional-damage earthquake latch, then rain, wind, humidity
 	r = state.get('rain_rate_mm_h')
 	if closure.get('rain') and r is None:
 		reasons.append('rain_rate_mm_h missing')
@@ -151,16 +264,18 @@ def sky_from_planes(planes,times_s,zmax,clear=0.3):
 
 
 class Conditions():
-	def __init__(self,open=True,reasons=None,sky=None,weather=None,utc_s=None):
+	def __init__(self,open=True,reasons=None,sky=None,weather=None,utc_s=None,aurora=None,quake=None):
 		"""
-		Conditions at one time: whether the weather allows observing (and why not), and the cloud map (None:
-		cloud unknown).
+		Conditions at one time: whether seismic safety and weather allow observing (and why not), the cloud map (None:
+		cloud unknown), the live aurora state (None: unknown or inactive), and the live GNS GeoNet earthquake state.
 		"""
 		self.open = open
 		self.reasons = reasons or []
 		self.sky = sky
 		self.weather = weather
 		self.utc_s = utc_s
+		self.aurora = aurora
+		self.quake = quake
 
 	def opacity(self,alt,az):
 		return self.sky.sample(alt,az) if self.sky is not None else np.full(np.shape(alt),np.nan)
@@ -168,9 +283,31 @@ class Conditions():
 	def clear_minutes(self,alt,az):
 		return self.sky.sample(alt,az,'clear_min') if self.sky is not None else np.full(np.shape(alt),np.nan)
 
+	def aurora_avoid_zone(self):
+		"""
+		Southern sky avoidance wedge when an aurora is active: {'az_min_deg', 'az_max_deg', 'max_alt_deg', 'allow_too'},
+		or None when inactive.
+		"""
+		a = self.aurora
+		if not a:
+			return None
+		z = a.get('avoid_zone') or {}
+		active = bool(a.get('active')) or bool(z.get('enabled'))
+		max_alt = float(z.get('max_alt_deg',28.0 if active else 0.0))
+		if not active or max_alt <= 0.0:
+			return None
+		return {
+			'az_min_deg': float(z.get('az_min_deg',120.0)),
+			'az_max_deg': float(z.get('az_max_deg',240.0)),
+			'max_alt_deg': max_alt,
+			'allow_too': bool(z.get('allow_too',True))
+		}
+
 	def summary(self):
+		aur = {k: v for k, v in self.aurora.items() if k != 'map'} if isinstance(self.aurora,dict) else None
+		qk = {k: v for k, v in self.quake.items() if k != 'recent_events'} if isinstance(self.quake,dict) else None
 		return {'open': self.open,'reasons': self.reasons,'sky_utc_s': None if self.sky is None else self.sky.utc_s,
-				'forecast': self.sky is not None and self.sky.clear_min is not None,'weather': self.weather}
+				'forecast': self.sky is not None and self.sky.clear_min is not None,'weather': self.weather,'aurora': aur,'quake': qk}
 
 
 def assumed_clear():
@@ -180,15 +317,39 @@ def assumed_clear():
 	return Conditions(True,['projection: open and clear assumed'])
 
 
-def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300,clear=0.3,last=None,standdown=None,held=None):
+def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300,clear=0.3,last=None,standdown=None,held=None,aurora_max_age_s=900,quake_max_age_s=300,quake_latch=None):
 	"""
-	Conditions from the site monitor's live files: weather_state.json and clouds/sky_planes.npz (recent plane
-	maps written by mjo_feeds live_clouds). Weather missing or stale closes the telescope. last: {'rain', 'wind'} times
-	(s) the limits were last exceeded, for the stand-downs in standdown. held: a dict kept by the caller with the last
-	good read of each file ('weather', 'planes'); a file that is momentarily missing or mid-write is taken from it, so
-	an unstable feed never reads as no weather; its age still comes from its own time stamp.
+	Conditions from the site monitor's live files: quake_state.json (GNS GeoNet earthquake alerts), weather_state.json,
+	clouds/sky_planes.npz (recent plane maps written by mjo_feeds live_clouds), and aurora_state.json (NOAA SWPC +
+	all-sky camera aurora state). Weather missing or stale closes the telescope; an active GeoNet regional-damage
+	earthquake trigger or unapproved post-quake safety latch closes all telescopes ahead of weather.
 	"""
 	held = {} if held is None else held
+	try:
+		q_raw = json.load(open(os.path.join(viewer,'quake_state.json')))
+		utc_seconds(q_raw['updated_utc'])
+		held['quake'] = q_raw
+	except (OSError,ValueError,KeyError):
+		pass
+	quake = None
+	if held.get('quake') is not None:
+		q_cand = held['quake']
+		q_age = now_s - utc_seconds(q_cand['updated_utc'])
+		# Keep an active earthquake closure visible indefinitely even if external network drops post-quake
+		if q_age <= quake_max_age_s or q_cand.get('close'):
+			quake = q_cand
+	try:
+		a_raw = json.load(open(os.path.join(viewer,'aurora_state.json')))
+		utc_seconds(a_raw['updated_utc'])
+		held['aurora'] = {k: v for k, v in a_raw.items() if k != 'map'}
+	except (OSError,ValueError,KeyError):
+		pass
+	aurora = None
+	if held.get('aurora') is not None:
+		if now_s - utc_seconds(held['aurora']['updated_utc']) <= aurora_max_age_s:
+			aurora = held['aurora']
+	since = {k: None if v is None else now_s - v for k, v in (last or {}).items()}
+	q_reasons = quake_reasons(quake,quake_latch)
 	try:
 		w = json.load(open(os.path.join(viewer,'weather_state.json')))
 		utc_seconds(w['updated_utc'])
@@ -196,12 +357,11 @@ def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300
 	except (OSError,ValueError,KeyError):
 		w = held.get('weather')
 	if w is None:
-		return Conditions(False,['weather state unreadable'])
+		return Conditions(False,q_reasons + ['weather state unreadable'],aurora=aurora,quake=quake)
 	age = now_s - utc_seconds(w['updated_utc'])
 	if age > weather_max_age_s:
-		return Conditions(False,[f'weather state {age:.0f} s old'],weather=w)
-	since = {k: None if v is None else now_s - v for k, v in (last or {}).items()}
-	ok, reasons = weather_open(w,closure,since,standdown)
+		return Conditions(False,q_reasons + [f'weather state {age:.0f} s old'],weather=w,aurora=aurora,quake=quake)
+	ok, reasons = weather_open(w,closure,since,standdown,quake=quake,quake_latch=quake_latch)
 	sky = None
 	p = os.path.join(viewer,'clouds','sky_planes.npz')
 	try:
@@ -213,4 +373,4 @@ def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300
 		planes, t, zmax = held['planes']
 		if len(t) and now_s - t[-1] <= sky_max_age_s:
 			sky = sky_from_planes(planes,t,zmax,clear)
-	return Conditions(ok,reasons,sky,w,now_s)
+	return Conditions(ok,reasons,sky,w,now_s,aurora=aurora,quake=quake)

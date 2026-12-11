@@ -15,13 +15,14 @@ import os
 import time
 from astropy.time import Time
 from .observatory import Telescope, load_config
-from .conditions import Conditions, live_conditions, utc_seconds, last_exceeded_from_history, over_wind
+from .conditions import Conditions, live_conditions, utc_seconds, last_exceeded_from_history, over_wind, quake_latch_from_viewer, update_quake_latch
 from .dispatch import Dispatcher, DAY
 from .history import History
 from .results import read_new, obs_path
 from .links import links
 from .request import positions
 from .observatory import separation
+from .satellites import load_viewer_catalog
 import numpy as np
 from datetime import datetime, timezone
 
@@ -48,25 +49,26 @@ def sexagesimal(ra,dec):
 
 
 def closure_reason(r):
-	"""A scheduler closure reason as its kind: rain, wind, humidity, no weather data or cloud (stand-downs count as their reason)."""
+	"""A scheduler closure reason as its kind: earthquake, rain, wind, humidity, no weather data, cloud or aurora (stand-downs count as their reason)."""
 	r = str(r)
-	return ('rain' if r.startswith('rain') else 'wind' if r.startswith('wind') else 'humidity' if r.startswith('humidity')
-			else 'no weather data' if r.startswith('weather state') else 'cloud' if r.startswith('cloud') else r)
+	return ('earthquake' if r.startswith('earthquake') else 'rain' if r.startswith('rain') else 'wind' if r.startswith('wind')
+			else 'humidity' if r.startswith('humidity') else 'no weather data' if r.startswith('weather state')
+			else 'cloud' if r.startswith('cloud') else 'aurora' if r.startswith('aurora') else r)
 
 
 def weather_stop(d):
-	"""Whether a decision is a stop for the weather: a closure, or idle or an abort because of cloud."""
+	"""Whether a decision is a stop for the weather or sky: a closure, or idle or an abort because of cloud or aurora."""
 	r = d.get('reason')
-	return d.get('action') == 'close' or (d.get('action') in ('idle','abort') and isinstance(r,str) and r.startswith('cloud'))
+	return d.get('action') == 'close' or (d.get('action') in ('idle','abort') and isinstance(r,str) and (r.startswith('cloud') or r.startswith('aurora')))
 
 
 def closures(path):
 	"""
 	Tonight's stops for the weather from the decision log: [{'start_utc', 'end_utc', 'reasons', 'ongoing'}], one per
-	run of closures and of idles or aborts because of cloud (weather_stop), ending at the first other decision
-	(ongoing: the latest decision is one). Reasons in closure priority (rain, wind, humidity, no weather data, cloud).
+	run of closures and of idles or aborts because of cloud or aurora (weather_stop), ending at the first other decision
+	(ongoing: the latest decision is one). Reasons in closure priority (rain, wind, humidity, no weather data, cloud, aurora).
 	"""
-	order = ('rain','wind','humidity','no weather data','cloud')
+	order = ('earthquake','rain','wind','humidity','no weather data','cloud','aurora')
 	spans, cur = [], None
 	try:
 		lines = open(path).read().splitlines()
@@ -152,6 +154,7 @@ class Runner():
 		self.held = {}           # the last good read of each live file (weather, cloud maps, telemetry): an unstable feed keeps it
 		self.current = None
 		self.last = None
+		self.quake_latch = None  # persisted human-approval seismic lock; never resets across night boundaries without staff sign-off
 		self.prev_order = None   # request ids of the previous step's block and queue, in order
 		self.jumped = {}         # alert or target-of-opportunity request id -> when it jumped the queue
 		self.calib = None        # tonight's darks: {'spent_s': {set id: s calibrating on it}, 'active', 'last_mjd'}
@@ -160,10 +163,31 @@ class Runner():
 
 	def update_last(self,now_s):
 		"""
-		When rain and wind over the limits were last seen: from the live state, seeded from the site monitor history.
+		Update the persisted human-approval earthquake latch and when rain or wind over the limits was last seen.
 		"""
 		if self.last is None:
 			self.last = last_exceeded_from_history(os.path.join(self.viewer,'history'),now_s,self.tel.closure)
+		if self.quake_latch is None:
+			self.quake_latch = quake_latch_from_viewer(self.viewer,now_s)
+		try:
+			ql = json.load(open(os.path.join(self.viewer,'quake_latch.json')))
+			if ql.get('latched'):
+				t_iso = ql.get('trigger_utc') or ql.get('latched_utc')
+				if not t_iso or utc_seconds(t_iso) <= now_s + 5:
+					self.quake_latch = {
+						'active': True,
+						'trigger_utc': t_iso,
+						'reasons': list(ql.get('trigger_reasons') or []),
+						'trigger_event': ql.get('trigger_event'),
+						'last_approval': None
+					}
+		except (OSError,ValueError,KeyError):
+			pass
+		try:
+			q = json.load(open(os.path.join(self.viewer,'quake_state.json')))
+			self.quake_latch = update_quake_latch(self.quake_latch,q,now_s)
+		except (OSError,ValueError,KeyError):
+			pass
 		try:
 			w = json.load(open(os.path.join(self.viewer,'weather_state.json')))
 			t = utc_seconds(w['updated_utc'])
@@ -189,7 +213,8 @@ class Runner():
 			return
 		m0, m1 = p['night_mjd']
 		if self.dsp is None or p['date'] != self.date:
-			self.dsp = Dispatcher(self.tel,p['requests'],m0,m1,self.cfg,history=History(self.history_path))
+			self.dsp = Dispatcher(self.tel,p['requests'],m0,m1,self.cfg,history=History(self.history_path),
+								  sat_catalog=load_viewer_catalog(self.viewer))
 			self.restore(p['date'])
 		else:
 			self.dsp.set_requests(p['requests'])
@@ -204,6 +229,9 @@ class Runner():
 		if not os.path.exists(self.state_path):
 			return
 		s = json.load(open(self.state_path))
+		# An unapproved earthquake safety latch persists across night boundaries until human inspection and approval
+		if isinstance(s.get('quake_latch'),dict) and s['quake_latch'].get('active'):
+			self.quake_latch = s['quake_latch']
 		if s.get('date') != date:
 			return
 		d = self.dsp
@@ -222,6 +250,8 @@ class Runner():
 		d.pointing, d.filter = tuple(s['pointing']), s['filter']
 		self.current = s.get('current')
 		self.last = s.get('last_exceeded')
+		if s.get('quake_latch') is not None:
+			self.quake_latch = s['quake_latch']
 		if self.current is not None:
 			ids = [r['id'] for r in d.requests]
 			self.current['i'] = ids.index(self.current['id']) if self.current['id'] in ids else None
@@ -232,7 +262,7 @@ class Runner():
 		d = self.dsp
 		write_json(self.state_path,{'date': self.date,'done': d.done,'progress': d.progress,'last': d.last,'used': d.used,'log': d.log,
 									'pointing': list(d.pointing),'filter': d.filter,'current': self.current,
-									'last_exceeded': self.last,'cur_results': self.cur_results,'cur_samples': self.cur_samples,'calib': self.calib,'flats': self.flats,'dome': self.dome,'exp_log': self.exp_log,
+									'last_exceeded': self.last,'quake_latch': self.quake_latch,'cur_results': self.cur_results,'cur_samples': self.cur_samples,'calib': self.calib,'flats': self.flats,'dome': self.dome,'exp_log': self.exp_log,
 									'seen_results': sorted(self.seen_results),'loose_results': self.loose})
 
 	def sample(self,mjd,cond):
@@ -256,7 +286,8 @@ class Runner():
 								 'cloud_ext_mag': None if ext is None else round(ext,2),'wind_kmh': w.get('wind_speed_kmh'),
 								 'gust_kmh': w.get('wind_gust_kmh'),'humidity_pct': w.get('humidity_pct'),'temperature_c': w.get('temperature_c'),
 								 'moon_sep_deg': round(float(separation(alt,az,g.moon_alt[k],g.moon_az[k])),0) if g.moon_alt[k] > 0 else None,
-								 'sun_alt_deg': round(float(g.sun_alt[k]),1)})
+								 'sun_alt_deg': round(float(g.sun_alt[k]),1),
+								 'aurora_level': (cond.aurora or {}).get('level') if (cond.aurora or {}).get('active') else None})
 
 	def finish(self,reason=None):
 		"""The block just booked (the last entry of tonight's log) with what the page shows of it: its position and setup,
@@ -531,7 +562,8 @@ class Runner():
 			want = 'open' if start <= mjd < end and pending else 'closed'
 		m = self.dome.get('moving')
 		if (m and m['to'] != want) or (not m and self.dome['state'] != want):
-			why = ('weather' if not cond.open else 'darks next' if a == 'calibrate' else 'nothing more tonight') if want == 'closed' else \
+			has_quake = any(str(r).startswith('earthquake') for r in (cond.reasons or ()))
+			why = ('earthquake' if has_quake else 'weather' if not cond.open else 'darks next' if a == 'calibrate' else 'nothing more tonight') if want == 'closed' else \
 				  (f"for {dec['hold']}" if dec.get('hold') else 'for the flats' if a == 'flats' else 'observing')
 			self.dome['moving'] = {'to': want,'start_mjd': mjd,'why': why}
 			m = self.dome['moving']
@@ -593,9 +625,18 @@ class Runner():
 		for r in read_new(self.results_path(),self.seen_results):
 			if r.get('exptime_s'):   # the exposure as planned, the shutter's timing taken off; the measured time kept
 				r['exptime_standard_s'] = self.standard_time(float(r['exptime_s']))
+			if self.current is not None and r['block_id'] == self.current['id']:
+				hits = [c for c in (self.current.get('satellite_crossings') or []) if int(c.get('exposure',0)) == int(r.get('exposure') or -1)]
+				if hits:
+					r['possible_satellite_contamination'] = True
+					r['satellite_crossings'] = hits
 			self.exp_log = (self.exp_log + [r])[-500:]
-			self.dsp.history.add({'kind': 'exposure','mjd': float(mjd),'telescope': self.tel.name,**{k: r.get(k) for k in
-								  ('block_id','exposure','status','reason','filter','exptime_s','start_utc','end_utc','file','metrics')}})
+			eh = {'kind': 'exposure','mjd': float(mjd),'telescope': self.tel.name,**{k: r.get(k) for k in
+				  ('block_id','exposure','status','reason','filter','exptime_s','start_utc','end_utc','file','metrics')}}
+			if r.get('possible_satellite_contamination'):
+				eh['possible_satellite_contamination'] = True
+				eh['satellite_crossings'] = r.get('satellite_crossings',[])
+			self.dsp.history.add(eh)
 			if self.current is not None and r['block_id'] == self.current['id']:
 				self.cur_results = [x for x in self.cur_results if x['exposure'] != r['exposure']] + [r]
 			elif r['block_id'] in {q['id'] for q in self.dsp.requests}:   # a queued block observed out of sequence
@@ -654,10 +695,12 @@ class Runner():
 		except (IndexError,ValueError):
 			alt, az = d.pointing
 		starts = [Time(x['start_utc']).mjd for x in self.loose.get(r['id'],[]) if x.get('start_utc')]
-		return {'covers': [],'pointing': [None,None],'i': j,'id': r['id'],'name': r['name'],'programme': r['programme'],
-				'priority': int(r['priority']),'start_mjd': min(starts + [mjd]),'overhead_s': 0.0,'duration_s': float(d.dur[j]),
-				'exposures': [list(e) for e in d.exps[j][d.p[j]:]],'cloud_ext_mag': 0.0,'exp_scale': 1.0,'cloud_plan': None,
-				'alt': alt,'az': az,'p_clear': 1.0,'urgency': 0.0,'confirmed': True,'adopted': True}
+		blk = {'covers': [],'pointing': [None,None],'i': j,'id': r['id'],'name': r['name'],'programme': r['programme'],
+			   'priority': int(r['priority']),'start_mjd': min(starts + [mjd]),'overhead_s': 0.0,'duration_s': float(d.dur[j]),
+			   'exposures': [list(e) for e in d.exps[j][d.p[j]:]],'cloud_ext_mag': 0.0,'exp_scale': 1.0,'cloud_plan': None,
+			   'alt': alt,'az': az,'p_clear': 1.0,'urgency': 0.0,'confirmed': True,'adopted': True}
+		d.evaluate_satellites(blk)
+		return blk
 
 	def book(self,blk,results,mjd,status,reason=None):
 		"""Book a block from the telescope's reports: its exposures, good ones and good open-shutter time, ended at its last
@@ -790,6 +833,16 @@ class Runner():
 			out['tracking'] = {'mode': 'non-sidereal' if nonsid else 'sidereal','rate_arcsec_min': float(rate),
 							   'max_trail_arcsec': self.tel.max_trail(),'trail_limit_s': None if nonsid else float(self.tel.max_exptime(rate)),
 							   'longest_exposure_s': longest,'trail_arcsec': None if nonsid else float(rate) * longest / 60}
+		meta = r.get('meta') or {}
+		if meta.get('norad_id'):
+			out['satellite_target'] = {
+				'norad_id': int(meta['norad_id']),
+				'strategy': meta.get('tracking_strategy','sidereal_ambush'),
+				'crossing_utc': meta.get('crossing_utc'),
+				'rate_arcsec_s': meta.get('rate_arcsec_s'),
+				'range_km': meta.get('range_km'),
+				'max_alt_deg': meta.get('max_alt_deg')
+			}
 		j = min(max(d.grid.index(mjd),0),len(d.grid.mjd) - 1)
 		alt, az = float(d.alt[i,j]), float(d.az[i,j])
 		out.update(alt_deg=alt,az_deg=az,airmass=float(d.airmass[i,j]) if alt > 0 else None,
@@ -810,16 +863,18 @@ class Runner():
 						'ra_deg': round(ra,5),'dec_deg': round(dec,5),'moving': 'track' in r})
 		return out
 
-	def sky(self,mjd):
-		"""Sun and Moon now and the telescope's limits, for the observer's sky view."""
+	def sky(self,mjd,cond=None):
+		"""Sun and Moon now and the telescope's limits (plus any active southern aurora avoidance zone), for the observer's sky view."""
 		d, t = self.dsp, self.tel
 		j = min(max(d.grid.index(mjd),0),len(d.grid.mjd) - 1)
 		g = d.grid
+		az_zone = cond.aurora_avoid_zone() if (cond is not None and hasattr(cond,'aurora_avoid_zone')) else None
 		return {'sun_alt_deg': float(g.sun_alt[j]),'moon_alt_deg': float(g.moon_alt[j]),'moon_az_deg': float(g.moon_az[j]),
 				'moon_illum': float(g.moon_illum[j]),'night_start_utc': iso(g.mjd[0]),'night_end_utc': iso(d.mjd1),
 				'limits': {'min_alt_deg': t.min_alt_deg,'science_min_alt_deg': t.science_min_alt_deg,'max_airmass': t.max_airmass,
 						   'min_moon_deg': t.min_moon_deg,'moon_slit': t.moon_slit,'sun_max_alt_deg': t.sun_max_alt_deg,
-						   'closure': t.closure,'clear_opacity': d.clear,'windshield': t.windshield}}
+						   'closure': t.closure,'clear_opacity': d.clear,'windshield': t.windshield,
+						   'aurora_avoid_zone': az_zone}}
 
 	def others_done(self):
 		"""
@@ -840,11 +895,16 @@ class Runner():
 		mjd = Time(now_s,format='unix').mjd
 		self.load()
 		d = self.dsp
+		d.sat_catalog = load_viewer_catalog(self.viewer)
 		self.update_last(now_s)
 		cond = live_conditions(self.viewer,self.tel.closure,now_s,**{k: self.cfg['dispatch'][k] for k in ('weather_max_age_s','sky_max_age_s')},
-							   clear=d.clear,last=self.last,standdown=standdowns(self.cfg),held=self.held)
-		if not self.weather_warnings:   # simulated stream with weather warnings off: the weather never closes it (cloud still counts)
-			cond = Conditions(True,[],cond.sky,cond.weather,cond.utc_s)
+							   clear=d.clear,last=self.last,standdown=standdowns(self.cfg),held=self.held,
+							   aurora_max_age_s=self.cfg['dispatch'].get('aurora_max_age_s',900),
+							   quake_max_age_s=self.cfg['dispatch'].get('quake_max_age_s',300),
+							   quake_latch=self.quake_latch)
+		if not self.weather_warnings:   # simulated stream with weather warnings off: weather never closes it; seismic safety, cloud and aurora still count
+			q_reasons = [r for r in cond.reasons if str(r).startswith('earthquake')]
+			cond = Conditions(not q_reasons,q_reasons,cond.sky,cond.weather,cond.utc_s,aurora=cond.aurora,quake=cond.quake)
 		self.ingest(mjd)
 		self.others_done()
 		self.follow_telescope(now_s,mjd)
@@ -923,12 +983,25 @@ class Runner():
 		self.flag_jumps(order,mjd)
 		if block is not None:
 			block['jumped_utc'] = self.jumped.get(block['id'])
+		queue_out = []
+		for q_idx, q in enumerate(queue):
+			if q['id'] not in ids:
+				continue
+			q_item = dict(q,start_utc=iso(q['start_mjd']),end_utc=iso(q['end_mjd']),setup=self.describe(ids[q['id']],q['start_mjd']),
+						  jumped_utc=self.jumped.get(q['id']))
+			if q_idx == 0 and d.sat_catalog is not None:
+				q_blk = {'i': ids[q['id']],'start_mjd': q['start_mjd'],'overhead_s': 0.0,
+						 'exposures': [list(e) for e in d.exps[ids[q['id']]][d.p[ids[q['id']]]:]],'pointing': [None,None]}
+				d.evaluate_satellites(q_blk)
+				q_item.update(possible_satellite_contamination=q_blk['possible_satellite_contamination'],
+							  satellite_crossings=q_blk['satellite_crossings'],
+							  satellite_avoided=q_blk['satellite_avoided'],
+							  satellite_hold_s=q_blk['satellite_hold_s'])
+			queue_out.append(q_item)
 		out = {'utc': iso(mjd),'valid_until_utc': iso(mjd + self.cfg['dispatch'].get('advice_max_age_s',60) / DAY),'telescope': self.tel.name,'telescope_name': self.tel.config.get('name'),'action': dec['action'],
 			   'reason': dec.get('reason') or dec.get('reasons'),'then': dec.get('then'),'then_reason': dec.get('then_reason'),'block': block,
-			   'conditions': cond.summary(),'sky': self.sky(mjd),
-			   'queue': [dict(q,start_utc=iso(q['start_mjd']),end_utc=iso(q['end_mjd']),setup=self.describe(ids[q['id']],q['start_mjd']),
-							  jumped_utc=self.jumped.get(q['id']))
-						 for q in queue if q['id'] in ids],
+			   'conditions': cond.summary(),'sky': self.sky(mjd,cond),
+			   'queue': queue_out,
 			   'tonight': d.log,'used_s': d.used,'exposure_results': self.exp_log[-200:],'results_file': self.results_path(),'night': self.date,'pool_built_utc': iso(self.pool_mjd),
 			   'targets': self.target_index(mjd),'calibration': calib,'flats': flats,'dome': self.dome,'dome_plan': dome_plan,'stream': self.source or 'real','weather_warnings': self.weather_warnings,
 			   'telescope': {k: self.tel_state.get(k) for k in ('utc','status','block_id','current_target','exposing','shutter','filter','alt_deg','az_deg')} if self.tel_state else None,
@@ -1000,9 +1073,9 @@ def main():
 					"state, decision log and observing record (<history>_sim). Unset: the folders without the stream level")
 	a = ap.parse_args()
 	r = Runner(a.telescope,a.pool,a.viewer,a.out,a.history,a.results,a.work,a.source)
-	def stamps(prev=None):   # the exposure reports and the weather: a change to either decides at once
+	def stamps(prev=None):   # exposure reports, earthquake state/latch, weather and aurora: a change decides at once
 		out = []
-		for k, f in enumerate((r.results_path(),os.path.join(r.viewer,'weather_state.json'))):
+		for k, f in enumerate((r.results_path(),os.path.join(r.viewer,'quake_state.json'),os.path.join(r.viewer,'quake_latch.json'),os.path.join(r.viewer,'weather_state.json'),os.path.join(r.viewer,'aurora_state.json'))):
 			try:
 				out.append(os.stat(f).st_mtime_ns)
 			except OSError:   # momentarily missing (the feed replacing it): not a change
