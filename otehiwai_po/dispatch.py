@@ -512,7 +512,8 @@ class Dispatcher():
 		else:
 			ra_deg, dec_deg = (float(x[0]) for x in positions(r,[mjd_open]))
 		rate_ra_s = rate_dec_s = 0.0
-		if 'track' in r and bool((r.get('meta') or {}).get('needs_nonsidereal')) and self.tel.nonsidereal_tracking:
+		ambush = (r.get('meta') or {}).get('tracking_strategy') == 'sidereal_ambush'
+		if 'track' in r and not ambush and self.tel.nonsidereal_tracking:
 			ra1, dec1 = (float(x[0]) for x in positions(r,[mjd_open + 60.0 / DAY]))
 			rate_ra_s = ((ra1 - ra_deg + 180.0) % 360.0 - 180.0) * np.cos(np.radians(dec_deg)) * 3600.0 / 60.0
 			rate_dec_s = (dec1 - dec_deg) * 3600.0 / 60.0

@@ -857,13 +857,15 @@ class Runner():
 			out['rate_ra_arcsec_min'] = ((ra1 - ra + 180) % 360 - 180) * np.cos(np.radians(dec)) * 3600 / 10
 			out['rate_dec_arcsec_min'] = (dec1 - dec) * 3600 / 10
 		rate = r.get('rate') or (np.hypot(out['rate_ra_arcsec_min'],out['rate_dec_arcsec_min']) if 'rate_ra_arcsec_min' in out else None)
-		if rate:   # how to track it: non-sidereally where the telescope can and the exposures would trail, else sidereally within the trailing limit
-			nonsid = bool((r.get('meta') or {}).get('needs_nonsidereal'))
-			longest = max((float(e['exptime']) for e in r['exposures']),default=0.0)
-			out['tracking'] = {'mode': 'non-sidereal' if nonsid else 'sidereal','rate_arcsec_min': float(rate),
-							   'max_trail_arcsec': self.tel.max_trail(),'trail_limit_s': None if nonsid else float(self.tel.max_exptime(rate)),
-							   'longest_exposure_s': longest,'trail_arcsec': None if nonsid else float(rate) * longest / 60}
 		meta = r.get('meta') or {}
+		if rate or ('track' in r):   # how to track it: non-sidereally on telescopes with nonsidereal_tracking (except explicit sidereal_ambush passes), else sidereally
+			ambush = meta.get('tracking_strategy') == 'sidereal_ambush'
+			nonsid = bool(self.tel.nonsidereal_tracking and not ambush)
+			longest = max((float(e['exptime']) for e in r['exposures']),default=0.0)
+			r_min = float(rate or 0.0)
+			out['tracking'] = {'mode': 'non-sidereal' if nonsid else 'sidereal','rate_arcsec_min': r_min,
+							   'max_trail_arcsec': self.tel.max_trail(),'trail_limit_s': None if (nonsid or r_min <= 0) else float(self.tel.max_exptime(r_min)),
+							   'longest_exposure_s': longest,'trail_arcsec': None if nonsid else r_min * longest / 60}
 		if meta.get('norad_id'):
 			out['satellite_target'] = {
 				'norad_id': int(meta['norad_id']),

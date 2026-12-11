@@ -118,8 +118,7 @@ def requests(telescope,cfg,cache_dir,table=None,created=None,night_mjd0=None,nig
 		rate = float(row['Rate ("/min)'])
 		pr = row.get('priority') or look_priority(row,cfg)
 		exps = exposures(telescope,bands_for(cfg,telescope),v,snr_for(cfg,telescope),block_s=priority_time(pr),rate=rate)
-		exp = exps[0]['exptime']
-		meta = {'needs_nonsidereal': bool(rate * exp / 60 > telescope.max_trail(exps[0]['filter']))}
+		meta = {'needs_nonsidereal': bool(rate and telescope.nonsidereal_tracking)}
 		track = track_for(row['Target Name'],telescope,cache_dir,night_mjd0,night_mjd1,cfg.get('ephemeris_poll_s',43200)) \
 			if night_mjd0 is not None and cfg.get('ephemeris','horizons') == 'horizons' else None
 		pos = dict(track=track) if track and track.get('mjd') else dict(ra=ra,dec=dec)

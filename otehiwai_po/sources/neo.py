@@ -168,8 +168,7 @@ def requests(telescope,cfg,cache_dir,night_mjd0,night_mjd1,now_mjd=None,rows=Non
 				track = None
 		rate = track_rate(track,t0) if track else o.get('rate')   # the NEOCP list gives none: the Scout track's
 		exps = exposures(telescope,bands_for(cfg,telescope),o['V'],snr_for(cfg,telescope),block_s=cfg['block_s'],rate=rate)
-		longest = max((e['exptime'] for e in exps),default=0)
-		nonsid = bool(rate and telescope.nonsidereal_tracking and rate * longest / 60 > telescope.max_trail())
+		nonsid = bool((rate or track) and telescope.nonsidereal_tracking)
 		pos = dict(track=track) if track else dict(ra=o['ra'],dec=o['dec'])
 		created = o['updated_mjd'] if o['updated_mjd'] is not None else None
 		out.append(make_request('neo',o['name'],exps,cfg['priority'],

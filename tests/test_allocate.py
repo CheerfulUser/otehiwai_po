@@ -108,3 +108,47 @@ def test_horizons_command_for_look_names():
 	assert horizons_command('C/2024 T5') == 'DES=C/2024 T5;CAP;NOFRAG;'
 	assert horizons_command('29P') == 'DES=29P;CAP;NOFRAG;'
 	assert horizons_command('2026 AB1') == 'DES=2026 AB1;'
+
+
+def test_nonsidereal_tracking_mode_follows_telescope_capability(tmp_path):
+	import json
+	from otehiwai_po.observatory import Telescope, night_bounds
+	from otehiwai_po.sources import look
+	from otehiwai_po.run import Runner
+	from otehiwai_po.dispatch import Dispatcher
+
+	bc, moa = Telescope('bc'), Telescope('moa')
+	m0, m1 = night_bounds(bc,'2026-12-11')
+	cfg = {
+		'min_mag': 10,'max_mag': 22,'max_dec_deg': 25,'visits_per_night': 1,'snr': 10,
+		'filters': ['R'],'telescope_filters': {'moa': ['R'],'bc': ['r']},
+		'mag_priority': [],'name_priority': [],'ephemeris': 'none'
+	}
+	# Slow comet (1.3 "/min, < 2 FWHM in 60 s): B&C still tracks non-sidereally; fast comet (80 "/min): MOA still stays sidereal
+	rows = [
+		{'Target Name': 'C/2026 SLOW','V Mag.': 16.5,'R.A.': '04 30 00','Dec.': '-25 00 00','Rate ("/min)': 1.3},
+		{'Target Name': 'C/2026 FAST','V Mag.': 15.0,'R.A.': '04 35 00','Dec.': '-26 00 00','Rate ("/min)': 80.0}
+	]
+	reqs_bc = look.requests(bc,cfg,str(tmp_path),table=rows)
+	reqs_moa = look.requests(moa,cfg,str(tmp_path),table=rows)
+	assert all(r['meta']['needs_nonsidereal'] is True for r in reqs_bc)
+	assert all(r['meta']['needs_nonsidereal'] is False for r in reqs_moa)
+
+	# Attach an ephemeris track and verify Runner.describe sets tracking.mode = 'non-sidereal' on B&C and 'sidereal' on MOA
+	track = {'mjd': [m0,m0 + 0.1],'ra': [67.5,67.48],'dec': [-25.0,-24.98]}
+	reqs_bc[0]['track'] = track
+	reqs_moa[1]['track'] = track
+	p_bc = tmp_path / 'pool_bc.json'
+	p_moa = tmp_path / 'pool_moa.json'
+	p_bc.write_text(json.dumps({'telescope': 'bc','date': '2026-12-11','night_mjd': [m0,m1],'built_mjd': m0,'requests': reqs_bc}))
+	p_moa.write_text(json.dumps({'telescope': 'moa','date': '2026-12-11','night_mjd': [m0,m1],'built_mjd': m0,'requests': reqs_moa}))
+
+	r_bc = Runner('bc',str(p_bc),str(tmp_path),str(tmp_path / 'out'))
+	r_bc.dsp = Dispatcher(bc,reqs_bc,m0,m1)
+	d_bc = r_bc.describe(0,m0 + 0.05)
+	assert d_bc['tracking']['mode'] == 'non-sidereal'
+
+	r_moa = Runner('moa',str(p_moa),str(tmp_path),str(tmp_path / 'out'))
+	r_moa.dsp = Dispatcher(moa,reqs_moa,m0,m1)
+	d_moa = r_moa.describe(1,m0 + 0.05)
+	assert d_moa['tracking']['mode'] == 'sidereal'
