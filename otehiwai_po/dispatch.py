@@ -525,6 +525,13 @@ class Dispatcher():
 			if only_prio is not None and self.prio[b] != only_prio:
 				return None, info, False
 			blk = self.block(b,mjd,info)
+			if self._projecting:
+				blk.setdefault('possible_aurora_illumination',False)
+				blk.setdefault('aurora_illumination',None)
+			else:
+				aur_flag, aur_info = cond.aurora_illumination_at(blk.get('alt'),blk.get('az')) if hasattr(cond,'aurora_illumination_at') else (False,None)
+				blk['possible_aurora_illumination'] = bool(aur_flag)
+				blk['aurora_illumination'] = aur_info
 			if self._projecting or self.sat_catalog is None:
 				blk.setdefault('possible_satellite_contamination',False)
 				blk.setdefault('satellite_crossings',[])
@@ -619,6 +626,8 @@ class Dispatcher():
 		contam = len(crossings) > 0
 		hold_s = float(blk.get('satellite_hold_s') or 0.0)
 		avoided = list(blk.get('satellite_avoided') or [])
+		aur_contam = bool(blk.get('possible_aurora_illumination')) and int(n_done) > 0
+		aur_info = blk.get('aurora_illumination') if aur_contam else None
 		if not self._projecting:
 			hrec = {'kind': 'block','mjd': float(end_mjd),'start_mjd': float(blk['start_mjd']),'telescope': self.tel.name,
 					'programme': r['programme'],'key': target_key(r),'id': r['id'],'name': r['name'],'status': status,
@@ -626,6 +635,8 @@ class Dispatcher():
 					'elapsed_s': float((end_mjd - blk['start_mjd']) * DAY)}
 			if contam or hold_s > 0 or avoided:
 				hrec.update(possible_satellite_contamination=contam,satellite_crossings=crossings,satellite_hold_s=hold_s)
+			if aur_contam:
+				hrec.update(possible_aurora_illumination=True,aurora_illumination=aur_info)
 			self.history.add(hrec)
 		self.progress[r['id']] = self.progress.get(r['id'],0) + got
 		if self.progress[r['id']] >= self.n_exp[blk['i']]:
@@ -653,7 +664,8 @@ class Dispatcher():
 						 'start_mjd': blk['start_mjd'],'end_mjd': end_mjd,'n_exp': n_done,'n_good': got,'open_s': sum(e[1] for e in exps),'good_s': good_s,
 						 'status': status,'visits_done': self.done.get(r['id'],0),
 						 'possible_satellite_contamination': contam,'satellite_crossings': crossings,
-						 'satellite_hold_s': hold_s,'satellite_avoided': avoided})
+						 'satellite_hold_s': hold_s,'satellite_avoided': avoided,
+						 'possible_aurora_illumination': aur_contam,'aurora_illumination': aur_info})
 
 	def visit_done(self,r,end_mjd,n_good):
 		"""A successful visit: tonight's cadence state, and the history unless this is a projection."""

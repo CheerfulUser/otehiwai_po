@@ -279,6 +279,12 @@ class Runner():
 		from .observatory import separation
 		op = cond.opacity(np.array([alt]),np.array([az]))
 		ext = float(d.extinction_scale(op)[0][0]) if np.isfinite(op[0]) else None
+		aur_flag, aur_info = cond.aurora_illumination_at(alt,az) if hasattr(cond,'aurora_illumination_at') else (False,None)
+		if aur_flag:
+			prev = c.get('aurora_illumination') or {}
+			c['possible_aurora_illumination'] = True
+			if not prev or (aur_info.get('intensity') or 0) >= (prev.get('intensity') or 0):
+				c['aurora_illumination'] = aur_info
 		w = cond.weather or {}
 		g = d.grid
 		self.cur_samples.append({'utc': iso(mjd),'alt_deg': round(alt,1),'az_deg': round(az,1),
@@ -287,7 +293,8 @@ class Runner():
 								 'gust_kmh': w.get('wind_gust_kmh'),'humidity_pct': w.get('humidity_pct'),'temperature_c': w.get('temperature_c'),
 								 'moon_sep_deg': round(float(separation(alt,az,g.moon_alt[k],g.moon_az[k])),0) if g.moon_alt[k] > 0 else None,
 								 'sun_alt_deg': round(float(g.sun_alt[k]),1),
-								 'aurora_level': (cond.aurora or {}).get('level') if (cond.aurora or {}).get('active') else None})
+								 'aurora_level': (cond.aurora or {}).get('level') if (cond.aurora or {}).get('active') else None,
+								 'possible_aurora_illumination': bool(aur_flag)})
 
 	def finish(self,reason=None):
 		"""The block just booked (the last entry of tonight's log) with what the page shows of it: its position and setup,
@@ -620,7 +627,7 @@ class Runner():
 		finally:
 			self.flats = keep   # viewing never skips or finishes them
 
-	def ingest(self,mjd):
+	def ingest(self,mjd,cond=None):
 		"""New exposure results: tonight's log, the observing record, and the running block's results."""
 		for r in read_new(self.results_path(),self.seen_results):
 			if r.get('exptime_s'):   # the exposure as planned, the shutter's timing taken off; the measured time kept
@@ -630,12 +637,29 @@ class Runner():
 				if hits:
 					r['possible_satellite_contamination'] = True
 					r['satellite_crossings'] = hits
+				aur_flag, aur_info = False, None
+				if cond is not None and hasattr(cond,'aurora_illumination_at') and self.current.get('i') is not None:
+					k_idx = min(max(self.dsp.grid.index(mjd),0),len(self.dsp.grid.mjd) - 1)
+					alt_now = float(self.dsp.alt[self.current['i'],k_idx])
+					az_now = float(self.dsp.az[self.current['i'],k_idx])
+					aur_flag, aur_info = cond.aurora_illumination_at(alt_now,az_now)
+				if not aur_flag and self.current.get('possible_aurora_illumination'):
+					aur_flag, aur_info = True, self.current.get('aurora_illumination')
+				if aur_flag:
+					r['possible_aurora_illumination'] = True
+					r['aurora_illumination'] = aur_info
+					self.current['possible_aurora_illumination'] = True
+					if not self.current.get('aurora_illumination'):
+						self.current['aurora_illumination'] = aur_info
 			self.exp_log = (self.exp_log + [r])[-500:]
 			eh = {'kind': 'exposure','mjd': float(mjd),'telescope': self.tel.name,**{k: r.get(k) for k in
 				  ('block_id','exposure','status','reason','filter','exptime_s','start_utc','end_utc','file','metrics')}}
 			if r.get('possible_satellite_contamination'):
 				eh['possible_satellite_contamination'] = True
 				eh['satellite_crossings'] = r.get('satellite_crossings',[])
+			if r.get('possible_aurora_illumination'):
+				eh['possible_aurora_illumination'] = True
+				eh['aurora_illumination'] = r.get('aurora_illumination')
 			self.dsp.history.add(eh)
 			if self.current is not None and r['block_id'] == self.current['id']:
 				self.cur_results = [x for x in self.cur_results if x['exposure'] != r['exposure']] + [r]
@@ -905,7 +929,7 @@ class Runner():
 		if not self.weather_warnings:   # simulated stream with weather warnings off: weather never closes it; seismic safety, cloud and aurora still count
 			q_reasons = [r for r in cond.reasons if str(r).startswith('earthquake')]
 			cond = Conditions(not q_reasons,q_reasons,cond.sky,cond.weather,cond.utc_s,aurora=cond.aurora,quake=cond.quake)
-		self.ingest(mjd)
+		self.ingest(mjd,cond)
 		self.others_done()
 		self.follow_telescope(now_s,mjd)
 		self.book_loose(mjd)
@@ -989,14 +1013,17 @@ class Runner():
 				continue
 			q_item = dict(q,start_utc=iso(q['start_mjd']),end_utc=iso(q['end_mjd']),setup=self.describe(ids[q['id']],q['start_mjd']),
 						  jumped_utc=self.jumped.get(q['id']))
-			if q_idx == 0 and d.sat_catalog is not None:
-				q_blk = {'i': ids[q['id']],'start_mjd': q['start_mjd'],'overhead_s': 0.0,
-						 'exposures': [list(e) for e in d.exps[ids[q['id']]][d.p[ids[q['id']]]:]],'pointing': [None,None]}
-				d.evaluate_satellites(q_blk)
-				q_item.update(possible_satellite_contamination=q_blk['possible_satellite_contamination'],
-							  satellite_crossings=q_blk['satellite_crossings'],
-							  satellite_avoided=q_blk['satellite_avoided'],
-							  satellite_hold_s=q_blk['satellite_hold_s'])
+			if q_idx == 0:
+				q_aur_flag, q_aur_info = cond.aurora_illumination_at(q_item['setup'].get('alt_deg'),q_item['setup'].get('az_deg')) if hasattr(cond,'aurora_illumination_at') else (False,None)
+				q_item.update(possible_aurora_illumination=bool(q_aur_flag),aurora_illumination=q_aur_info)
+				if d.sat_catalog is not None:
+					q_blk = {'i': ids[q['id']],'start_mjd': q['start_mjd'],'overhead_s': 0.0,
+							 'exposures': [list(e) for e in d.exps[ids[q['id']]][d.p[ids[q['id']]]:]],'pointing': [None,None]}
+					d.evaluate_satellites(q_blk)
+					q_item.update(possible_satellite_contamination=q_blk['possible_satellite_contamination'],
+								  satellite_crossings=q_blk['satellite_crossings'],
+								  satellite_avoided=q_blk['satellite_avoided'],
+								  satellite_hold_s=q_blk['satellite_hold_s'])
 			queue_out.append(q_item)
 		out = {'utc': iso(mjd),'valid_until_utc': iso(mjd + self.cfg['dispatch'].get('advice_max_age_s',60) / DAY),'telescope': self.tel.name,'telescope_name': self.tel.config.get('name'),'action': dec['action'],
 			   'reason': dec.get('reason') or dec.get('reasons'),'then': dec.get('then'),'then_reason': dec.get('then_reason'),'block': block,

@@ -167,6 +167,43 @@ def _row_to_satrec(row):
 	return sat, nid, name, oid, cat, mag0
 
 
+def _tle_checksum(line68):
+	s = 0
+	for ch in line68[:68]:
+		if '0' <= ch <= '9':
+			s += ord(ch) - 48
+		elif ch == '-':
+			s += 1
+	return f'{line68[:68]}{s % 10}'
+
+
+def export_sat_tle(sat,norad_id,name='',object_id=''):
+	"""
+	Export standard 69-character NORAD Two-Line Element lines (tle_line1, tle_line2) and ISO UTC epoch from an
+	initialized sgp4.api.Satrec, with an Alpha-5 / high-NORAD fallback if sgp4.exporter.export_tle overflows.
+	"""
+	epoch_utc = Time(sat.jdsatepoch,sat.jdsatepochF,format='jd').isot[:19] + 'Z'
+	try:
+		from sgp4.exporter import export_tle
+		l1, l2 = export_tle(sat)
+		return l1, l2, epoch_utc
+	except Exception:
+		nid5 = f'{int(norad_id) % 100000:05d}'
+		dt = Time(sat.jdsatepoch,sat.jdsatepochF,format='jd').datetime
+		yr2 = dt.year % 100
+		doy = (dt - dt.replace(month=1,day=1,hour=0,minute=0,second=0,microsecond=0)).total_seconds() / DAY + 1.0
+		desg = str(object_id or '').replace('-','')[:8].ljust(8)
+		inc = math.degrees(sat.inclo) % 180.0
+		raan = math.degrees(sat.nodeo) % 360.0
+		ecc = f'{min(max(sat.ecco,0.0),0.9999999):.7f}'[2:]
+		argp = math.degrees(sat.argpo) % 360.0
+		ma = math.degrees(sat.mo) % 360.0
+		mm = sat.no_kozai * 1440.0 / (2.0 * math.pi)
+		l1_raw = f'1 {nid5}U {desg} {yr2:02d}{doy:012.8f}  .00000000  00000-0  00000-0 0  999'
+		l2_raw = f'2 {nid5} {inc:8.4f} {raan:8.4f} {ecc} {argp:8.4f} {ma:8.4f} {mm:11.8f}    0'
+		return _tle_checksum(l1_raw), _tle_checksum(l2_raw), epoch_utc
+
+
 class SatelliteCatalog():
 	def __init__(self,rows,updated_utc=None):
 		"""Vectorised SGP4 catalogue built from compact catalog.json tuples or CelesTrak OMM dicts."""
@@ -398,11 +435,16 @@ def check_block_satellites(catalog,telescope,ra_deg,dec_deg,mjd_start,exposures,
 					eff_m = app_m - 2.5 * math.log10(max(dwell / exp_len,1e-9))
 					s_snr = 10.0 ** (-0.4 * (eff_m - 20.5)) * 5.0
 
+				l1, l2, tle_epoch = export_sat_tle(sub.sats[s_i],int(sub.norad_id[s_i]),str(sub.name[s_i]),str(sub.object_id[s_i]))
 				rec = {
 					'norad_id': int(sub.norad_id[s_i]),
 					'name': str(sub.name[s_i]),
 					'object_id': str(sub.object_id[s_i]),
 					'category': str(sub.category[s_i]),
+					'tle_epoch_utc': tle_epoch,
+					'tle_line1': l1,
+					'tle_line2': l2,
+					'tle': [str(sub.name[s_i]),l1,l2],
 					'exposure': int(exp_num),
 					'filter': band,
 					'enter_utc': _iso_mjd(mjd_start + t_fine[hits[0]] / DAY),

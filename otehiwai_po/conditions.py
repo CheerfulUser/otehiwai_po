@@ -303,6 +303,62 @@ class Conditions():
 			'allow_too': bool(z.get('allow_too',True))
 		}
 
+	def aurora_illumination_at(self,alt_deg,az_deg):
+		"""
+		Whether an observation at topocentric (alt_deg, az_deg) may carry auroral sky emission ([O I] 557.7 / 630.0 nm
+		or N2+ bands): (flagged_bool, metadata_dict_or_None). Flags any observation taken while an aurora is active
+		(distinguishing exempted ToOs inside the southern wedge, southern-hemisphere targets, and scattered sky glow),
+		as well as southern-sky targets (az 95-265 deg, alt <= 55 deg) during an aurora watch.
+		"""
+		a = self.aurora
+		if not isinstance(a,dict) or alt_deg is None or az_deg is None:
+			return False, None
+		lvl = str(a.get('level') or 'none').lower()
+		active = bool(a.get('active')) or lvl in ('active','storm')
+		inten = float(a.get('intensity') or 0.0)
+		noaa = a.get('noaa') or {}
+		cam = a.get('camera') or {}
+		cam_sig = float(cam['score_sigma']) if (cam.get('usable') and cam.get('score_sigma') is not None) else None
+		watch = (lvl == 'watch') or (inten >= 0.18) or (cam_sig is not None and cam_sig >= 3.5)
+		if not active and not watch:
+			return False, None
+
+		alt_f, az_f = float(alt_deg), float(az_deg) % 360.0
+		zone = self.aurora_avoid_zone()
+		in_wedge = bool(zone and zone['az_min_deg'] <= az_f <= zone['az_max_deg'] and alt_f < zone['max_alt_deg'])
+		in_south = (95.0 <= az_f <= 265.0) and (alt_f <= 55.0)
+
+		regime = None
+		if in_wedge:
+			regime = 'inside_southern_avoidance_zone'
+		elif active and in_south:
+			regime = 'southern_sky_active_aurora'
+		elif active and (lvl == 'storm' or inten >= 0.50 or (cam_sig is not None and cam_sig >= 7.0)):
+			regime = 'all_sky_geomagnetic_storm_glow'
+		elif active:
+			regime = 'scattered_sky_glow_active_aurora'
+		elif watch and in_south:
+			regime = 'southern_sky_aurora_watch'
+
+		if regime is None:
+			return False, None
+		return True, {
+			'level': lvl if lvl != 'none' else ('active' if active else 'watch'),
+			'active': active,
+			'regime': regime,
+			'intensity': round(inten,3),
+			'target_alt_deg': round(alt_f,1),
+			'target_az_deg': round(az_f,1),
+			'avoid_max_alt_deg': round(float(zone['max_alt_deg']),1) if zone else None,
+			'kp': noaa.get('kp'),
+			'hemi_power_south_gw': noaa.get('hemi_power_south_gw'),
+			'ovation_horizon_max': noaa.get('ovation_horizon_max'),
+			'camera_score_sigma': round(cam_sig,2) if cam_sig is not None else None,
+			'camera_red_excess': cam.get('red_excess') if cam.get('usable') else None,
+			'camera_green_excess': cam.get('green_excess') if cam.get('usable') else None,
+			'updated_utc': a.get('updated_utc')
+		}
+
 	def summary(self):
 		aur = {k: v for k, v in self.aurora.items() if k != 'map'} if isinstance(self.aurora,dict) else None
 		qk = {k: v for k, v in self.quake.items() if k != 'recent_events'} if isinstance(self.quake,dict) else None

@@ -113,14 +113,23 @@ def test_faint_satellite_streak_allowed_and_flagged_with_info():
 	assert c0['norad_id'] == 91001 and c0['name'] == 'FAINT-LEO'
 	assert c0['streak_snr'] < 50.0 and c0['severity'] == 'flag'
 	assert c0['exposure'] == 1
+	assert len(c0['tle_line1']) == 69 and c0['tle_line1'].startswith('1 ')
+	assert len(c0['tle_line2']) == 69 and c0['tle_line2'].startswith('2 ')
+	assert c0['tle'] == ['FAINT-LEO',c0['tle_line1'],c0['tle_line2']]
+	assert c0['tle_epoch_utc'].endswith('Z')
+	from sgp4.api import Satrec
+	parsed_tle = Satrec.twoline2rv(c0['tle_line1'],c0['tle_line2'])
+	assert parsed_tle.error == 0 and parsed_tle.satnum == 91001
 
-	# Booking the block records contamination and satellite metadata in both tonight's log and History
+	# Booking the block records contamination and satellite metadata (including TLE) in both tonight's log and History
 	d.record(dec,t_start + 150.0 / DAY,2,'done')
 	assert d.log[-1]['possible_satellite_contamination'] is True
 	assert d.log[-1]['satellite_crossings'][0]['norad_id'] == 91001
+	assert d.log[-1]['satellite_crossings'][0]['tle_line1'] == c0['tle_line1']
 	blocks = [x for x in d.history.records if x.get('kind') == 'block']
 	assert len(blocks) == 1 and blocks[0]['possible_satellite_contamination'] is True
 	assert blocks[0]['satellite_crossings'][0]['name'] == 'FAINT-LEO'
+	assert blocks[0]['satellite_crossings'][0]['tle_line2'] == c0['tle_line2']
 
 
 def test_bright_satellite_shutter_hold_and_slow_bright_avoidance():
@@ -194,6 +203,8 @@ def test_aurora_southern_avoidance_and_too_exemption():
 	quiet = Conditions()
 	b0 = d.decide(t_obs,quiet)
 	assert b0['action'] == 'start' and b0['name'] == 'south-sn'
+	assert b0['possible_aurora_illumination'] is False
+	assert b0['aurora_illumination'] is None
 
 	# Aurora becomes active: running non-ToO southern block is aborted, and next decision steers north
 	aurora_on = {
@@ -201,7 +212,9 @@ def test_aurora_southern_avoidance_and_too_exemption():
 		'active': True,
 		'level': 'storm',
 		'intensity': 0.78,
-		'avoid_zone': {'enabled': True,'az_min_deg': 120.0,'az_max_deg': 240.0,'max_alt_deg': 45.0,'allow_too': True}
+		'avoid_zone': {'enabled': True,'az_min_deg': 120.0,'az_max_deg': 240.0,'max_alt_deg': 45.0,'allow_too': True},
+		'noaa': {'kp': 6.67,'hemi_power_south_gw': 115.0,'ovation_horizon_max': 72.0},
+		'camera': {'score_sigma': 12.4,'red_excess': 0.21,'green_excess': 0.08}
 	}
 	cond_aur = Conditions(aurora=aurora_on)
 	ab = d.decide(t_obs + 60.0 / DAY,cond_aur,current=b0)
@@ -209,18 +222,23 @@ def test_aurora_southern_avoidance_and_too_exemption():
 
 	b_next = d.decide(t_obs + 60.0 / DAY,cond_aur)
 	assert b_next['action'] == 'start' and b_next['name'] == 'north-comet'
+	assert b_next['possible_aurora_illumination'] is True
+	assert b_next['aurora_illumination']['regime'] == 'all_sky_geomagnetic_storm_glow'
+	assert b_next['aurora_illumination']['kp'] == 6.67
 
 	# When only the southern non-ToO target is available, dispatcher idles with aurora reason
 	d_only_s = Dispatcher(MOA,[r_south],M0,M1)
 	idle_s = d_only_s.decide(t_obs,cond_aur)
 	assert idle_s['action'] == 'idle' and 'aurora' in idle_s.get('reason','')
 
-	# Priority-0 ToO in the southern zone is exempted when allow_too is True
+	# Priority-0 ToO in the southern zone is exempted when allow_too is True, and explicitly flagged for aurora illumination
 	r_too_s = make_request('neo','south-neo',[{'filter': 'R','exptime': 30,'count': 2}],0,
 						   ra=c_south.ra.deg,dec=c_south.dec.deg,too=True)
 	d_too = Dispatcher(MOA,[r_too_s],M0,M1)
 	dec_too = d_too.decide(t_obs,cond_aur)
 	assert dec_too['action'] == 'start' and dec_too['name'] == 'south-neo'
+	assert dec_too['possible_aurora_illumination'] is True
+	assert dec_too['aurora_illumination']['regime'] == 'inside_southern_avoidance_zone'
 
 
 def test_runner_live_aurora_and_exposure_contamination(tmp_path):
@@ -273,12 +291,31 @@ def test_runner_live_aurora_and_exposure_contamination(tmp_path):
 	assert s2['action'] == 'start'
 	assert s2['block']['possible_satellite_contamination'] is True
 	assert s2['block']['satellite_crossings'][0]['norad_id'] == 94001
+	assert len(s2['block']['satellite_crossings'][0]['tle_line1']) == 69
+	assert len(s2['block']['satellite_crossings'][0]['tle_line2']) == 69
+	assert s2['block']['possible_aurora_illumination'] is False
 
-	# Report exposure 1 (crossed) and exposure 2 (uncrossed) and confirm per-exposure contamination tagging
+	# Report exposure 1 while quiet (crossed by faint LEO), then activate geomagnetic storm before exposure 2 completes
 	obs_root = str(work / 'observation')
 	write_result(obs_root,'moa',req_c['id'],1,'good',date='2026-12-11',filter='R',exptime_s=60.0,
 				 start_utc=Time(t_step + 30.0 / DAY,format='mjd').isot[:19] + 'Z',
 				 end_utc=Time(t_step + 90.0 / DAY,format='mjd').isot[:19] + 'Z')
+	s_mid = runner.step(now_s=now_s + 100.0)
+	assert s_mid['exposure_results'][0].get('possible_satellite_contamination') is True
+	assert s_mid['exposure_results'][0]['satellite_crossings'][0]['tle_line1'].startswith('1 94001')
+	assert not s_mid['exposure_results'][0].get('possible_aurora_illumination')
+
+	# Aurora flares up outside the avoidance zone (northern/high target -> block continues, but exposure 2 & block are flagged)
+	iso_aur = Time(t_step + 180.0 / DAY,format='mjd').isot[:19] + 'Z'
+	(viewer / 'aurora_state.json').write_text(json.dumps({
+		'updated_utc': iso_aur,'active': True,'level': 'storm','intensity': 0.80,
+		'avoid_zone': {'enabled': True,'az_min_deg': 160.0,'az_max_deg': 200.0,'max_alt_deg': 20.0,'allow_too': True},
+		'noaa': {'kp': 6.33,'hemi_power_south_gw': 96.0,'ovation_horizon_max': 68.0},
+		'camera': {'score_sigma': 10.5,'red_excess': 0.17,'green_excess': 0.06}
+	}))
+	(viewer / 'weather_state.json').write_text(json.dumps({
+		'updated_utc': iso_aur,'wind_speed_kmh': 10.0,'wind_gust_kmh': 14.0,'humidity_pct': 45.0,'rain_rate_mm_h': 0.0
+	}))
 	write_result(obs_root,'moa',req_c['id'],2,'good',date='2026-12-11',filter='R',exptime_s=60.0,
 				 start_utc=Time(t_step + 170.0 / DAY,format='mjd').isot[:19] + 'Z',
 				 end_utc=Time(t_step + 230.0 / DAY,format='mjd').isot[:19] + 'Z')
@@ -287,6 +324,19 @@ def test_runner_live_aurora_and_exposure_contamination(tmp_path):
 	assert by_exp[1].get('possible_satellite_contamination') is True
 	assert by_exp[1]['satellite_crossings'][0]['name'] == 'RUNNER-LEO'
 	assert not by_exp[2].get('possible_satellite_contamination')
+	assert by_exp[2].get('possible_aurora_illumination') is True
+	assert by_exp[2]['aurora_illumination']['level'] == 'storm'
+	assert s3['tonight'][-1].get('possible_aurora_illumination') is True
+
+	# Confirm History JSONL records both satellite TLE and aurora illumination on exposure/block records
+	hist_lines = [json.loads(line) for line in (out / 'history.jsonl').read_text().splitlines() if line.strip()]
+	exp_recs = {r['exposure']: r for r in hist_lines if r.get('kind') == 'exposure'}
+	blk_recs = [r for r in hist_lines if r.get('kind') == 'block']
+	assert exp_recs[1]['possible_satellite_contamination'] is True
+	assert len(exp_recs[1]['satellite_crossings'][0]['tle_line2']) == 69
+	assert exp_recs[2]['possible_aurora_illumination'] is True
+	assert blk_recs[-1]['possible_satellite_contamination'] is True
+	assert blk_recs[-1]['possible_aurora_illumination'] is True
 
 
 def test_geonet_mmi_attenuation_and_human_approval_latch(tmp_path):
