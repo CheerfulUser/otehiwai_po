@@ -561,8 +561,14 @@ class Runner():
 		pending = bool(self.current) or bool(queue) or bool(flats and flats['status'] in ('waiting','running'))
 		start = self.sunset() if flats is not None else self.dsp.mjd0
 		end = self.sunrise() if flats is not None else self.dsp.mjd1
-		if not cond.open or a in ('close','calibrate'):
+		ncfg = (self.cfg['dispatch'].get('nowcast') or {})
+		lull_hold = (self.dome['state'] == 'closed' and not self.dome.get('moving') and self.weather_warnings and ncfg.get('enabled',True)
+					 and hasattr(cond,'wind_lull_unsafe_reason')
+					 and cond.wind_lull_unsafe_reason(self.tel.name,min_reopen_p15=float(ncfg.get('wind_reopen_min_p15',0.35))))
+		if not cond.open or a in ('close','calibrate') or dec.get('hold_closed') or lull_hold:
 			want = 'closed'
+			if lull_hold and a == 'idle' and not dec.get('hold_closed'):
+				dec = {'action': 'idle','reason': lull_hold}
 		elif a in ('start','continue','interrupt','flats') or dec.get('hold'):
 			want = 'open'
 		else:   # idle or abort: open through the observing window while there is work ahead
@@ -925,10 +931,11 @@ class Runner():
 							   clear=d.clear,last=self.last,standdown=standdowns(self.cfg),held=self.held,
 							   aurora_max_age_s=self.cfg['dispatch'].get('aurora_max_age_s',900),
 							   quake_max_age_s=self.cfg['dispatch'].get('quake_max_age_s',300),
-							   quake_latch=self.quake_latch)
+							   quake_latch=self.quake_latch,
+							   nowcast_max_age_s=self.cfg['dispatch'].get('nowcast_max_age_s',360))
 		if not self.weather_warnings:   # simulated stream with weather warnings off: weather never closes it; seismic safety, cloud and aurora still count
 			q_reasons = [r for r in cond.reasons if str(r).startswith('earthquake')]
-			cond = Conditions(not q_reasons,q_reasons,cond.sky,cond.weather,cond.utc_s,aurora=cond.aurora,quake=cond.quake)
+			cond = Conditions(not q_reasons,q_reasons,cond.sky,cond.weather,cond.utc_s,aurora=cond.aurora,quake=cond.quake,nowcast=None)
 		self.ingest(mjd,cond)
 		self.others_done()
 		self.follow_telescope(now_s,mjd)
@@ -956,7 +963,12 @@ class Runner():
 			self.current, self.cur_results = None, []
 		self.dome_update(now_s,mjd)
 		if dec['action'] in ('start','interrupt') and not self.dome_open():
-			dec = {'action': 'idle','reason': f"the dome opens first for {dec['name']}",'hold': dec['name']}   # started once it is open
+			ncfg = (self.cfg['dispatch'].get('nowcast') or {})
+			lull_why = cond.wind_lull_unsafe_reason(self.tel.name,min_reopen_p15=float(ncfg.get('wind_reopen_min_p15',0.35))) if (self.weather_warnings and ncfg.get('enabled',True) and hasattr(cond,'wind_lull_unsafe_reason')) else None
+			if lull_why:
+				dec = {'action': 'idle','reason': lull_why,'hold_closed': True}
+			else:
+				dec = {'action': 'idle','reason': f"the dome opens first for {dec['name']}",'hold': dec['name']}   # started once it is open
 		if dec['action'] in ('start','interrupt') and not on:
 			self.current = {k: v for k, v in dec.items() if k not in ('action','reason')}
 			self.cur_results, self.cur_samples = [], []
@@ -1102,7 +1114,7 @@ def main():
 	r = Runner(a.telescope,a.pool,a.viewer,a.out,a.history,a.results,a.work,a.source)
 	def stamps(prev=None):   # exposure reports, earthquake state/latch, weather and aurora: a change decides at once
 		out = []
-		for k, f in enumerate((r.results_path(),os.path.join(r.viewer,'quake_state.json'),os.path.join(r.viewer,'quake_latch.json'),os.path.join(r.viewer,'weather_state.json'),os.path.join(r.viewer,'aurora_state.json'))):
+		for k, f in enumerate((r.results_path(),os.path.join(r.viewer,'quake_state.json'),os.path.join(r.viewer,'quake_latch.json'),os.path.join(r.viewer,'weather_state.json'),os.path.join(r.viewer,'aurora_state.json'),os.path.join(r.viewer,'nowcast_state.json'))):
 			try:
 				out.append(os.stat(f).st_mtime_ns)
 			except OSError:   # momentarily missing (the feed replacing it): not a change

@@ -313,6 +313,16 @@
   "sky_max_age_s": 300,
   "aurora_max_age_s": 900,
   "quake_max_age_s": 300,
+  "nowcast_max_age_s": 360,
+  "nowcast": {
+   "enabled": true,
+   "resize_exposures": true,
+   "rain_hold_p5": 0.75,
+   "wind_hold_p5": 0.8,
+   "wind_reopen_min_p15": 0.35,
+   "min_clear_survival_prob": 0.0,
+   "note": "Unified weather, wind, cloud-gap survival, and atmospheric seeing nowcasting (mjo_feeds nowcast_live.py -> nowcast_state.json & clouds/sky_survival.npz). Dynamically resizes exposure times on the standard ladder using predicted delivered seeing FWHM (Tokovinin 2002 von Karman L0 = 25 m + astrosim optical floor at target airmass), weights candidate block merit by P(T_clear >= dur) * (1 - P_rain(dur)) * (1 - P_wind_close(dur)), holds new block starts when 5-min rain or wind closure probability exceeds rain_hold_p5 / wind_hold_p5, and prevents opening a closed dome into a brief gale lull when P(stay below wind limit >= 15 min) < wind_reopen_min_p15."
+  },
   "quake_requires_human_approval": true,
   "quake_note": "Live quake_state.json and quake_latch.json poll GNS Science GeoNet Rapid API v2 (/quake?MMI=3 every 10 s and /intensity?type=measured strong-motion sensors). Closure latches immediately ahead of all weather rules when Dowrick & Rhoades (2005, Bull. NZSEE 38(4), 185-214) predicted regional MMI around Mt John reaches >= 5.5, when GeoNet strong-motion sensors measure MMI >= 5.5 within 50 km or >= 6.0 within 150 km of Mt John, or when GeoNet reports a regional MMI >= 6 (M >= 4.8) earthquake within 150 km. Once latched, telescopes do not reopen automatically on a timer or across night boundaries; reactivation requires physical inspection and explicit staff sign-off via mjo_feeds/earthquakes.py --approve --by '<Staff Name>'.",
   "aurora_note": "Live aurora_state.json combines NOAA SWPC OVATION Prime, Southern Hemispheric Power and Kp with the MJO all-sky camera's lunar-detrended south-minus-north R/B and G/B excess (calibrated on 548 archive nights: 0 false positives on 292 quiet nights at >= 5 sigma). While active, non-ToO targets in the southern avoidance wedge (az 120-240 deg below avoid_zone.max_alt_deg, 25-60 deg scaled by intensity and camera top altitude) are deferred and running non-ToO blocks inside the wedge are aborted.",

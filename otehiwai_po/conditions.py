@@ -210,15 +210,17 @@ def last_exceeded_from_history(history,now_s,closure,days=2):
 
 
 class SkyMap():
-	def __init__(self,plane,zmax,utc_s,clear_min=None):
+	def __init__(self,plane,zmax,utc_s,clear_min=None,survival_p=None):
 		"""
 		Cloud opacity on the all-sky plane grid (row 0 north, columns east, reaching zenith distance zmax; NaN
-		where unseen) at time utc_s, and optionally the forecast minutes each position stays clear.
+		where unseen) at time utc_s, optionally the forecast minutes each position stays clear, and optionally
+		calibrated clear-spell survival probability maps {horizon_min: (N, N) float array in [0, 1]}.
 		"""
 		self.plane = plane
 		self.zmax = zmax
 		self.utc_s = utc_s
 		self.clear_min = clear_min
+		self.survival_p = survival_p or {}
 
 	def _rc(self,alt,az):
 		n = self.plane.shape[0]
@@ -241,6 +243,39 @@ class SkyMap():
 		row, col, ok = self._rc(alt,az)
 		return np.where(ok,m[row,col],np.nan)
 
+	def clear_survival(self,alt,az,duration_s):
+		"""
+		Calibrated probability P(T_clear >= duration_s) at (alt, az) interpolated from survival_p maps when present;
+		returns None when survival_p is empty.
+		"""
+		if not self.survival_p:
+			return None
+		alt_a, az_a = np.asarray(alt,dtype=float), np.asarray(az,dtype=float)
+		dur_min = np.broadcast_to(np.asarray(duration_s,dtype=float) / 60.0,alt_a.shape)
+		row, col, ok = self._rc(alt_a,az_a)
+		knots = sorted(int(k) for k in self.survival_p)
+		op_now = np.where(ok,self.plane[row,col],np.nan)
+		p0 = np.where(np.isfinite(op_now),np.where(op_now <= 0.30,1.0,0.0),np.nan)
+		t_grid = np.array([0.0] + [float(k) for k in knots],dtype=float)
+		p_stack = [p0] + [np.where(ok,self.survival_p[k][row,col],np.nan) for k in knots]
+		p_arr = np.stack(p_stack,axis=-1)
+		flat_d = dur_min.ravel()
+		flat_p = p_arr.reshape(-1,len(t_grid))
+		out = np.ones(len(flat_d),dtype=float)
+		for idx in range(len(flat_d)):
+			pv = flat_p[idx]
+			if not np.all(np.isfinite(pv)):
+				out[idx] = 1.0
+				continue
+			d_m = float(flat_d[idx])
+			if d_m <= t_grid[-1]:
+				out[idx] = float(np.interp(max(0.0,d_m),t_grid,pv))
+			else:
+				# Gentle exponential tail beyond 60 min anchored at S(60)
+				s60 = max(float(pv[-1]),1e-4)
+				out[idx] = float(s60 ** (d_m / max(t_grid[-1],1.0)))
+		return np.clip(out.reshape(alt_a.shape),0.0,1.0)
+
 
 def decode_plane(p):
 	"""
@@ -249,25 +284,76 @@ def decode_plane(p):
 	return np.where(p == 255,np.nan,p / 250.0)
 
 
-def sky_from_planes(planes,times_s,zmax,clear=0.3):
+def decode_survival_npz(path):
+	"""Decode clouds/sky_survival.npz written by mjo_feeds nowcast_live.py into (expected_clear_min, survival_p, utc_s)."""
+	with np.load(path) as z:
+		utc_s = float(z['utc_s'])
+		raw_exp = z['expected_clear_tenths']
+		exp_min = np.where(raw_exp == 65535,np.nan,raw_exp.astype(np.float32) / 10.0)
+		surv_p = {}
+		for k in (5,10,15,30,60):
+			key = f'p_clear_{k}'
+			if key in z:
+				a = z[key]
+				surv_p[k] = np.where(a == 255,np.nan,a.astype(np.float32) / 250.0)
+	return exp_min, surv_p, utc_s
+
+
+def _interp_horizon_prob(p_dict,minutes):
+	"""Interpolate a cumulative onset probability dict {'5': p5, '15': p15, ...} to arbitrary duration in minutes."""
+	m = np.maximum(0.0,np.asarray(minutes,dtype=float))
+	if not isinstance(p_dict,dict) or not p_dict:
+		return 0.0 if np.ndim(minutes) == 0 else np.zeros_like(m,dtype=float)
+	pts = sorted((float(k),float(v)) for k, v in p_dict.items() if v is not None and np.isfinite(float(v)))
+	if not pts:
+		return 0.0 if np.ndim(minutes) == 0 else np.zeros_like(m,dtype=float)
+	ts = np.array([0.0] + [x[0] for x in pts],dtype=float)
+	ps = np.array([0.0] + [np.clip(x[1],0.0,1.0) for x in pts],dtype=float)
+	return np.interp(m,ts,ps)
+
+
+def _von_karman_delivered_fwhm(eps0_arcsec,lam_um,opt_floor_arcsec,airmass=1.2,outer_scale_m=25.0):
+	"""Tokovinin (2002, PASP 114, 1156) von Karman atmospheric seeing + telescope optical floor in quadrature."""
+	X = float(np.clip(airmass,1.0,5.0))
+	lam = max(float(lam_um),0.30)
+	f_kolm = float(eps0_arcsec) * ((lam / 0.50) ** (-0.2)) * (X ** 0.6)
+	r0_m = 0.976 * (lam * 1e-6) * 206264.806 / max(f_kolm,0.05)
+	vk = np.sqrt(max(0.25,1.0 - 2.183 * ((r0_m / outer_scale_m) ** 0.356)))
+	return float(np.hypot(f_kolm * vk,float(opt_floor_arcsec)))
+
+
+DEFAULT_BAND_OPTICS = {
+	'moa': {'R': (0.745,0.86),'V': (0.550,0.84)},
+	'bc': {'g': (0.477,0.88),'r': (0.623,0.85),'i': (0.763,0.84)},
+	'oc': {'U': (0.365,0.85),'B': (0.440,0.80),'V': (0.550,0.78),'SG': (0.477,0.79),'SR': (0.623,0.77),'SI': (0.763,0.76),'r': (0.623,0.77)},
+	'one_metre': {'V': (0.550,0.52)},
+}
+
+
+def sky_from_planes(planes,times_s,zmax,clear=0.3,survival=None):
 	"""
-	SkyMap of the newest plane map, with the clear-time forecast from the recent maps (oldest first) when
-	allskycloud is installed and the history allows it.
+	SkyMap of the newest plane map, using learned survival maps (clouds/sky_survival.npz) when provided and otherwise
+	falling back to allskycloud.motion.forecast_clear_time.
 	"""
-	clear_min = None
-	try:
-		from allskycloud.motion import forecast_clear_time
-		clear_min = forecast_clear_time(list(planes),np.asarray(times_s,dtype=float),clear=clear)
-	except ImportError:
-		pass
-	return SkyMap(planes[-1],zmax,times_s[-1],clear_min)
+	clear_min, surv_p = None, None
+	if survival is not None:
+		exp_m, sp, s_utc = survival
+		if exp_m.shape == planes[-1].shape and abs(float(times_s[-1]) - float(s_utc)) <= 240.0:
+			clear_min, surv_p = exp_m, sp
+	if clear_min is None:
+		try:
+			from allskycloud.motion import forecast_clear_time
+			clear_min = forecast_clear_time(list(planes),np.asarray(times_s,dtype=float),clear=clear)
+		except ImportError:
+			pass
+	return SkyMap(planes[-1],zmax,times_s[-1],clear_min,survival_p=surv_p)
 
 
 class Conditions():
-	def __init__(self,open=True,reasons=None,sky=None,weather=None,utc_s=None,aurora=None,quake=None):
+	def __init__(self,open=True,reasons=None,sky=None,weather=None,utc_s=None,aurora=None,quake=None,nowcast=None):
 		"""
 		Conditions at one time: whether seismic safety and weather allow observing (and why not), the cloud map (None:
-		cloud unknown), the live aurora state (None: unknown or inactive), and the live GNS GeoNet earthquake state.
+		cloud unknown), the live aurora state, the live GNS GeoNet earthquake state, and the unified weather/wind/cloud/seeing nowcast.
 		"""
 		self.open = open
 		self.reasons = reasons or []
@@ -276,12 +362,73 @@ class Conditions():
 		self.utc_s = utc_s
 		self.aurora = aurora
 		self.quake = quake
+		self.nowcast = nowcast
 
 	def opacity(self,alt,az):
 		return self.sky.sample(alt,az) if self.sky is not None else np.full(np.shape(alt),np.nan)
 
 	def clear_minutes(self,alt,az):
 		return self.sky.sample(alt,az,'clear_min') if self.sky is not None else np.full(np.shape(alt),np.nan)
+
+	def clear_probability(self,alt,az,duration_s):
+		"""Probability P(T_clear >= duration_s) along (alt, az); falls back to clear_minutes / duration_s or 1.0."""
+		if self.sky is not None and hasattr(self.sky,'clear_survival'):
+			sp = self.sky.clear_survival(alt,az,duration_s)
+			if sp is not None:
+				return sp
+		cm = self.clear_minutes(alt,az)
+		return np.where(np.isfinite(cm),np.clip(cm * 60.0 / np.maximum(duration_s,1.0),0.0,1.0),1.0)
+
+	def closure_survival(self,telescope_name,duration_s):
+		"""Probability that neither verified rain nor telescope-tier wind forces closure within duration_s."""
+		if not isinstance(self.nowcast,dict):
+			return np.ones(np.shape(duration_s),dtype=float) if np.ndim(duration_s) else 1.0
+		dur_min = np.asarray(duration_s,dtype=float) / 60.0
+		r_p = (self.nowcast.get('rain') or {}).get('p') or {}
+		w_tel = (((self.nowcast.get('wind') or {}).get('telescopes') or {}).get(telescope_name) or {}).get('p_close') or {}
+		pr = _interp_horizon_prob(r_p,dur_min)
+		pw = _interp_horizon_prob(w_tel,dur_min)
+		surv = np.clip((1.0 - pr) * (1.0 - pw),0.02,1.0)
+		return float(surv) if np.ndim(duration_s) == 0 else surv
+
+	def imminent_closure_reason(self,telescope_name,rain_hold_p5=0.75,wind_hold_p5=0.80):
+		"""Hold reason when 5-min rain or wind closure probability exceeds configured imminent-closure threshold."""
+		if not isinstance(self.nowcast,dict):
+			return None
+		rp5 = ((self.nowcast.get('rain') or {}).get('p') or {}).get('5')
+		if rp5 is not None and float(rp5) >= float(rain_hold_p5):
+			return f'imminent rain risk ({100 * float(rp5):.0f} % in 5 min)'
+		wp5 = ((((self.nowcast.get('wind') or {}).get('telescopes') or {}).get(telescope_name) or {}).get('p_close') or {}).get('5')
+		if wp5 is not None and float(wp5) >= float(wind_hold_p5):
+			return f'imminent wind closure risk ({100 * float(wp5):.0f} % in 5 min)'
+		return None
+
+	def wind_lull_unsafe_reason(self,telescope_name,min_reopen_p15=0.35):
+		"""Reason not to open a closed dome into a brief wind lull when P(stay below limit >= 15 min) is too low."""
+		if not isinstance(self.nowcast,dict):
+			return None
+		wt = (((self.nowcast.get('wind') or {}).get('telescopes') or {}).get(telescope_name) or {})
+		p_re = (wt.get('p_safe_reopen') or {}).get('15')
+		p_cl15 = (wt.get('p_close') or {}).get('15')
+		if p_re is not None and float(p_re) < float(min_reopen_p15) and (p_cl15 is None or float(p_cl15) >= 0.50):
+			return f'wind lull unlikely to hold ({100 * float(p_re):.0f} % chance of 15 min below limit)'
+		return None
+
+	def predicted_fwhm(self,telescope_name,band,airmass=1.2):
+		"""Predicted in-focus delivered FWHM (arcsec) in `band` at `airmass` from live seeing nowcast, or None if unavailable."""
+		if not isinstance(self.nowcast,dict):
+			return None
+		see = self.nowcast.get('seeing') or {}
+		eps_d = see.get('eps0_zenith_05um_arcsec') or {}
+		eps0 = eps_d.get('p50')
+		if eps0 is None or not np.isfinite(float(eps0)):
+			return None
+		opt_mod = ((see.get('optics_model') or {}).get(telescope_name) or {}).get(band)
+		if isinstance(opt_mod,dict) and 'lam_um' in opt_mod and 'opt_floor_arcsec' in opt_mod:
+			lam_um, floor = float(opt_mod['lam_um']), float(opt_mod['opt_floor_arcsec'])
+		else:
+			lam_um, floor = (DEFAULT_BAND_OPTICS.get(telescope_name) or {}).get(band,(0.62,0.82))
+		return _von_karman_delivered_fwhm(float(eps0),lam_um,floor,airmass=airmass)
 
 	def aurora_avoid_zone(self):
 		"""
@@ -363,7 +510,8 @@ class Conditions():
 		aur = {k: v for k, v in self.aurora.items() if k != 'map'} if isinstance(self.aurora,dict) else None
 		qk = {k: v for k, v in self.quake.items() if k != 'recent_events'} if isinstance(self.quake,dict) else None
 		return {'open': self.open,'reasons': self.reasons,'sky_utc_s': None if self.sky is None else self.sky.utc_s,
-				'forecast': self.sky is not None and self.sky.clear_min is not None,'weather': self.weather,'aurora': aur,'quake': qk}
+				'forecast': self.sky is not None and self.sky.clear_min is not None,'weather': self.weather,
+				'aurora': aur,'quake': qk,'nowcast': self.nowcast}
 
 
 def assumed_clear():
@@ -373,14 +521,22 @@ def assumed_clear():
 	return Conditions(True,['projection: open and clear assumed'])
 
 
-def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300,clear=0.3,last=None,standdown=None,held=None,aurora_max_age_s=900,quake_max_age_s=300,quake_latch=None):
+def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300,clear=0.3,last=None,standdown=None,held=None,aurora_max_age_s=900,quake_max_age_s=300,quake_latch=None,nowcast_max_age_s=360):
 	"""
 	Conditions from the site monitor's live files: quake_state.json (GNS GeoNet earthquake alerts), weather_state.json,
-	clouds/sky_planes.npz (recent plane maps written by mjo_feeds live_clouds), and aurora_state.json (NOAA SWPC +
-	all-sky camera aurora state). Weather missing or stale closes the telescope; an active GeoNet regional-damage
-	earthquake trigger or unapproved post-quake safety latch closes all telescopes ahead of weather.
+	clouds/sky_planes.npz + clouds/sky_survival.npz, aurora_state.json, and nowcast_state.json.
 	"""
 	held = {} if held is None else held
+	try:
+		nc_raw = json.load(open(os.path.join(viewer,'nowcast_state.json')))
+		utc_seconds(nc_raw['updated_utc'])
+		held['nowcast'] = nc_raw
+	except (OSError,ValueError,KeyError):
+		pass
+	nowcast = None
+	if held.get('nowcast') is not None:
+		if now_s - utc_seconds(held['nowcast']['updated_utc']) <= nowcast_max_age_s:
+			nowcast = held['nowcast']
 	try:
 		q_raw = json.load(open(os.path.join(viewer,'quake_state.json')))
 		utc_seconds(q_raw['updated_utc'])
@@ -413,10 +569,10 @@ def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300
 	except (OSError,ValueError,KeyError):
 		w = held.get('weather')
 	if w is None:
-		return Conditions(False,q_reasons + ['weather state unreadable'],aurora=aurora,quake=quake)
+		return Conditions(False,q_reasons + ['weather state unreadable'],aurora=aurora,quake=quake,nowcast=nowcast)
 	age = now_s - utc_seconds(w['updated_utc'])
 	if age > weather_max_age_s:
-		return Conditions(False,q_reasons + [f'weather state {age:.0f} s old'],weather=w,aurora=aurora,quake=quake)
+		return Conditions(False,q_reasons + [f'weather state {age:.0f} s old'],weather=w,aurora=aurora,quake=quake,nowcast=nowcast)
 	ok, reasons = weather_open(w,closure,since,standdown,quake=quake,quake_latch=quake_latch)
 	sky = None
 	p = os.path.join(viewer,'clouds','sky_planes.npz')
@@ -425,8 +581,16 @@ def live_conditions(viewer,closure,now_s,weather_max_age_s=600,sky_max_age_s=300
 			held['planes'] = ([decode_plane(x) for x in z['plane']],np.array(z['utc_s']),float(z['zmax']))
 	except Exception:   # missing or mid-write: the last good maps
 		pass
+	p_surv = os.path.join(viewer,'clouds','sky_survival.npz')
+	try:
+		held['survival'] = decode_survival_npz(p_surv)
+	except Exception:
+		pass
 	if held.get('planes') is not None:
 		planes, t, zmax = held['planes']
 		if len(t) and now_s - t[-1] <= sky_max_age_s:
-			sky = sky_from_planes(planes,t,zmax,clear)
-	return Conditions(ok,reasons,sky,w,now_s,aurora=aurora,quake=quake)
+			surv_use = held.get('survival')
+			if surv_use is not None and now_s - surv_use[2] > max(sky_max_age_s,nowcast_max_age_s):
+				surv_use = None
+			sky = sky_from_planes(planes,t,zmax,clear,survival=surv_use)
+	return Conditions(ok,reasons,sky,w,now_s,aurora=aurora,quake=quake,nowcast=nowcast)

@@ -208,17 +208,23 @@ class Dispatcher():
 		ext = np.where(np.isfinite(op),-2.5 * np.log10(np.clip(1 - np.nan_to_num(op),1e-4,1)),0.0)
 		return ext, 10 ** (0.8 * ext)
 
-	def cloud_plan(self,i,ext):
+	def cloud_plan(self,i,ext,cond=None,airmass=None):
 		"""
-		Request i's exposure time per band under ext mag of cloud, from the exposure time calculator (exptime.plan) for
-		the source dimmed by the cloud (its magnitude, or for a depth-based request its programme's depth_mag, plus ext)
-		at the band's target S/N, within the telescope's exposure limits and a moving target's trailing limit. Bands
-		without a detector model or S/N target scale by 10^(0.8 ext) up to the request's longest exposure. Times are on the
-		telescope's standard ladder (exptime.standard). Returns
-		{band: {'exptime', 'snr', 'snr_target', 'basis', 'limit'}}, cached per request and 0.01 mag.
+		Request i's exposure time per band under ext mag of cloud and live predicted seeing FWHM (when cond carries a
+		seeing nowcast and dispatch.nowcast.resize_exposures is enabled), from the exposure time calculator (exptime.plan)
+		for the source dimmed by the cloud at the band's target S/N, within the telescope's exposure limits and a moving
+		target's trailing limit. Cached per request, 0.01 mag extinction, 0.02" seeing, and 0.05 airmass.
 		"""
 		from .exptime import plan, standard
-		key = (i,round(float(ext),2))
+		ncfg = (self.cfg.get('dispatch',{}) or {}).get('nowcast') or {}
+		use_see = (not self._projecting) and bool(ncfg.get('resize_exposures',True)) and cond is not None and hasattr(cond,'predicted_fwhm')
+		am_use = float(airmass) if (airmass is not None and np.isfinite(airmass)) else 1.2
+		eps_key = None
+		if use_see and isinstance(getattr(cond,'nowcast',None),dict):
+			eps_key = (((cond.nowcast.get('seeing') or {}).get('eps0_zenith_05um_arcsec') or {}).get('p50'))
+			if eps_key is not None:
+				eps_key = round(float(eps_key),2)
+		key = (i,round(float(ext),2),eps_key,round(am_use,2) if eps_key is not None else 1.2)
 		if key in self._cloud_cache:
 			return self._cloud_cache[key]
 		r = self.requests[i]
@@ -228,16 +234,23 @@ class Dispatcher():
 			b, t = e['filter'], float(e['exptime'])
 			model = self.tel.detector and b in self.tel.detector.get('bands',{}) and e.get('snr_target')
 			src = r.get('magnitude')
+			fwhm_pred = cond.predicted_fwhm(self.tel.name,b,airmass=am_use) if eps_key is not None else None
 			if model and (src is not None or pc.get('depth_mag') is not None):
-				q = plan(self.tel,b,src + ext if src is not None else None,e['snr_target'],rate=r.get('rate'),
-						 depth_mag=None if src is not None else pc['depth_mag'] + ext)
-				out[b] = {'exptime': float(max(q['exptime'],t if ext <= 0 else 0)),'snr': q['snr'],'snr_target': e['snr_target'],
-						  'basis': 'calculator','limit': q['limit']}
+				kw = {'rate': r.get('rate'),'depth_mag': None if src is not None else pc['depth_mag'] + ext}
+				if fwhm_pred is not None:
+					kw['fwhm_arcsec'] = fwhm_pred
+					kw['airmass'] = am_use
+				q = plan(self.tel,b,src + ext if src is not None else None,e['snr_target'],**kw)
+				# When live seeing is provided, allow exposure resizing up or down on the standard ladder; without seeing, only lengthen under cloud
+				ex_t = float(q['exptime']) if fwhm_pred is not None else float(max(q['exptime'],t if ext <= 0 else 0))
+				out[b] = {'exptime': ex_t,'snr': q['snr'],'snr_target': e['snr_target'],
+						  'basis': 'seeing+calculator' if fwhm_pred is not None else 'calculator','limit': q['limit'],
+						  'fwhm_arcsec': round(float(fwhm_pred),2) if fwhm_pred is not None else None}
 			else:
 				f = t * 10 ** (0.8 * ext)
 				st = standard(f,getattr(self.tel,'standard_exptimes_s',None),self.exp_cap[i])   # a standard time, within the cap
 				out[b] = {'exptime': float(max(t,st)),'snr': None,'snr_target': e.get('snr_target'),'basis': 'factor',
-						  'limit': None if st >= f - 1e-6 else 'cap'}
+						  'limit': None if st >= f - 1e-6 else 'cap','fwhm_arcsec': None}
 		self._cloud_cache[key] = out
 		return out
 
@@ -293,9 +306,9 @@ class Dispatcher():
 			self._tels[name] = Telescope(name)
 		return self._tels[name]
 
-	def cloud_times(self,i,ext):
-		"""Request i's remaining exposures as (filter, exptime) under ext mag of cloud (cloud_plan)."""
-		cp = self.cloud_plan(i,ext)
+	def cloud_times(self,i,ext,cond=None,airmass=None):
+		"""Request i's remaining exposures as (filter, exptime) under ext mag of cloud and live seeing (cloud_plan)."""
+		cp = self.cloud_plan(i,ext,cond=cond,airmass=airmass)
 		return [(f,cp[f]['exptime'] if f in cp else t) for f, t in self.exps[i][self.p[i]:]]
 
 	def aurora_mask(self,alt,az,cond):
@@ -325,11 +338,13 @@ class Dispatcher():
 		# telescope still reaches its S/N (exposure time calculator), not up to max_extinction_mag
 		if self.standby.any():
 			clear_now = clear_now | np.array([bool(self.standby[j]) and self.reaches(j,ext[j]) for j in range(n)])
-		# exposures lengthened under thin cloud by the exposure time calculator: the open-shutter time and the block's
-		# duration grow by the same seconds
-		thin = clear_now & (ext >= 0.005)
+		# exposures resized under thin cloud or live predicted seeing by the exposure time calculator
+		ncfg = (self.cfg.get('dispatch',{}) or {}).get('nowcast') or {}
+		has_see = (not self._projecting) and bool(ncfg.get('resize_exposures',True)) and hasattr(cond,'predicted_fwhm') and isinstance(getattr(cond,'nowcast',None),dict) and bool(((cond.nowcast.get('seeing') or {}).get('eps0_zenith_05um_arcsec') or {}).get('p50'))
+		thin = clear_now & ((ext >= 0.005) | has_see)
+		am_i = self.airmass[:,i]
 		if np.any(thin):
-			open_c = np.array([sum(t for _, t in self.cloud_times(j,ext[j])) if thin[j] else self.open_s[j] for j in range(n)])
+			open_c = np.array([sum(t for _, t in self.cloud_times(j,ext[j],cond=cond,airmass=am_i[j])) if thin[j] else self.open_s[j] for j in range(n)])
 		else:
 			open_c = self.open_s
 		dur = self.dur + (open_c - self.open_s)
@@ -346,15 +361,31 @@ class Dispatcher():
 			active &= ~(self.standby & ~blocked)   # a standby copy only while the cloud stops the small telescope
 			active &= ~(self.handover & blocked)   # which then leaves the request to the large one
 		cm = cond.clear_minutes(alt,az)
-		p_clear = np.where(np.isfinite(cm),np.clip(cm * 60.0 / np.maximum(dur,1),0,1),1.0)
+		p_clear = cond.clear_probability(alt,az,dur) if hasattr(cond,'clear_probability') else np.where(np.isfinite(cm),np.clip(cm * 60.0 / np.maximum(dur,1),0,1),1.0)
+		p_wx = cond.closure_survival(self.tel.name,dur) if (not self._projecting and hasattr(cond,'closure_survival')) else np.ones(n)
 		gate = self.cfg.get('dispatch',{}).get('forecast_gate','exposure+readout')
 		need = {'exposure+readout': self.next_exp * scale + self.tel.readout_s,'exposure': self.next_exp * scale,'none': np.zeros_like(self.next_exp)}[gate]
 		next_ok = ~(cm * 60.0 < need)   # forecast clear long enough (or no forecast)
+		min_p_clear = float(ncfg.get('min_clear_survival_prob',0.0))
+		if min_p_clear > 0.0 and not self._projecting:
+			next_ok &= (p_clear >= min_p_clear)
 		feasible = fits & active & clear_now & next_ok & cond.open
 		in_aurora, allow_too = self.aurora_mask(alt,az,cond)
 		iprio = self.cfg.get('dispatch',{}).get('interrupt_priority',0)
 		aurora_blocked = in_aurora & (~(self.prio <= iprio) if allow_too else True)
 		feasible &= ~aurora_blocked
+		imm_reason = None
+		if not self._projecting and hasattr(cond,'imminent_closure_reason') and ncfg.get('enabled',True):
+			imm_reason = cond.imminent_closure_reason(
+				self.tel.name,
+				rain_hold_p5=float(ncfg.get('rain_hold_p5',0.75)),
+				wind_hold_p5=float(ncfg.get('wind_hold_p5',0.80)),
+			)
+		nowcast_blocked = np.zeros(n,dtype=bool)
+		if imm_reason is not None:
+			allow_imm_too = bool(ncfg.get('allow_too_under_imminent_wind',False))
+			nowcast_blocked = ~(self.prio <= iprio) if allow_imm_too else np.ones(n,dtype=bool)
+			feasible &= ~nowcast_blocked
 		slew = self.tel.slew_time(self.pointing[0],self.pointing[1],alt,az)
 		fchange = np.array([self.tel.filter_time(self.filter,e[j][0]) for e, j in zip(self.exps,self.p)])
 		over = slew + fchange
@@ -368,10 +399,12 @@ class Dispatcher():
 		ww = self.window_weights()
 		eligible = active & (self.p == 0) & clear_now   # neighbours that still need a whole visit
 		n_extra = (self.nb & eligible[None,:]).sum(axis=1) if len(self.nb) else np.zeros(n)
-		merit = p_clear * eff * (1 + urg) / self.airmass[:,i] * share * weight * cadw * pw * ww * (1 + n_extra)
+		merit = p_clear * p_wx * eff * (1 + urg) / self.airmass[:,i] * share * weight * cadw * pw * ww * (1 + n_extra)
 		self._eligible = eligible
-		info = {'opacity': op,'extinction_mag': ext,'exp_scale': scale,'duration_s': dur,'clear_min': cm,'p_clear': p_clear,'overhead_s': over,'urgency': urg,'alt': alt,'az': az,
-				'share': share,'weight': weight,'cadence_weight': cadw,'priority_weight': pw,'window_weight': ww,'aurora_blocked': aurora_blocked}
+		info = {'opacity': op,'extinction_mag': ext,'exp_scale': scale,'duration_s': dur,'clear_min': cm,'p_clear': p_clear,
+				'p_weather_survive': p_wx,'overhead_s': over,'urgency': urg,'alt': alt,'az': az,'airmass': am_i,
+				'share': share,'weight': weight,'cadence_weight': cadw,'priority_weight': pw,'window_weight': ww,
+				'aurora_blocked': aurora_blocked,'nowcast_hold_reason': imm_reason,'cond': cond,'has_seeing': has_see}
 		return feasible, merit, info
 
 	def later_nights(self):
@@ -582,6 +615,9 @@ class Dispatcher():
 				return {'action': 'idle','reason': 'bright satellite crossing observable target field'}
 			if not self._projecting:
 				from .conditions import Conditions
+				if info.get('nowcast_hold_reason'):
+					if self.best(mjd,Conditions(True,[],cond.sky,cond.weather,cond.utc_s,aurora=getattr(cond,'aurora',None),nowcast=None))[0] is not None:
+						return {'action': 'idle','reason': info['nowcast_hold_reason']}
 				if hasattr(cond,'aurora_avoid_zone') and cond.aurora_avoid_zone() is not None:
 					if self.best(mjd,Conditions(True,[],cond.sky,cond.weather,cond.utc_s,aurora=None))[0] is not None:
 						return {'action': 'idle','reason': 'aurora active: observable targets in southern avoidance zone'}
@@ -594,21 +630,26 @@ class Dispatcher():
 	def block(self,b,mjd,info):
 		r = self.requests[b]
 		cov, pra, pdec = self.covers(b,getattr(self,'_eligible',np.zeros(len(self.requests),dtype=bool))) if self.p[b] == 0 else ([],None,None)
+		am_b = float(info['airmass'][b]) if 'airmass' in info else None
 		return {'covers': [self.requests[j]['id'] for j in cov],'pointing': [pra,pdec],'i': b,'id': r['id'],'name': r['name'],'programme': r['programme'],'priority': int(r['priority']),
 				'start_mjd': mjd,'overhead_s': float(info['overhead_s'][b]),'duration_s': float(info['duration_s'][b]) if 'duration_s' in info else float(self.dur[b]),
-				**self.cloud_fields(b,float(info['extinction_mag'][b]) if 'extinction_mag' in info else 0.0),
+				**self.cloud_fields(b,float(info['extinction_mag'][b]) if 'extinction_mag' in info else 0.0,cond=info.get('cond'),airmass=am_b,has_seeing=bool(info.get('has_seeing'))),
 				'alt': float(info['alt'][b]),'az': float(info['az'][b]),
-				'p_clear': float(info['p_clear'][b]),'urgency': float(info['urgency'][b])}
+				'p_clear': float(info['p_clear'][b]),'p_weather_survive': float(info['p_weather_survive'][b]) if 'p_weather_survive' in info else 1.0,
+				'urgency': float(info['urgency'][b])}
 
-	def cloud_fields(self,b,ext):
-		"""The block's exposures under ext mag of cloud and how they were set: cloud_ext_mag, exp_scale (the ratio of the
-		open-shutter time to the clear-sky plan) and cloud_plan (per band: exposure, predicted S/N, target, basis)."""
+	def cloud_fields(self,b,ext,cond=None,airmass=None,has_seeing=False):
+		"""The block's exposures under ext mag of cloud and live predicted seeing: cloud_ext_mag, exp_scale (the ratio of the
+		open-shutter time to the clear-sky plan) and cloud_plan (per band: exposure, predicted S/N, target, basis, fwhm_arcsec)."""
 		clear = self.exps[b][self.p[b]:]
-		if ext < 0.005:
+		if ext < 0.005 and not has_seeing:
 			return {'exposures': clear,'cloud_ext_mag': float(ext),'exp_scale': 1.0,'cloud_plan': None}
-		ex = self.cloud_times(b,ext)
+		ex = self.cloud_times(b,ext,cond=cond,airmass=airmass)
+		cp = self.cloud_plan(b,ext,cond=cond,airmass=airmass)
+		if ext < 0.005 and ex == clear:
+			return {'exposures': clear,'cloud_ext_mag': float(ext),'exp_scale': 1.0,'cloud_plan': cp}
 		return {'exposures': ex,'cloud_ext_mag': float(ext),'exp_scale': sum(t for _, t in ex) / max(sum(t for _, t in clear),1e-9),
-				'cloud_plan': self.cloud_plan(b,ext)}
+				'cloud_plan': cp}
 
 	def record(self,blk,end_mjd,n_done,status,n_good=None,good_s=None):
 		"""
