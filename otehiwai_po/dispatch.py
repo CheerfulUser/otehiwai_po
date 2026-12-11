@@ -38,6 +38,7 @@ class Dispatcher():
 		# cloud: a line of sight is usable up to max_extinction_mag of cloud extinction (opacity = 1 - transmission);
 		# exposures are lengthened to keep their S/N (extinction_scale)
 		self.max_ext = d.get('max_extinction_mag')
+		self.abort_ext = d.get('abort_extinction_mag',3.0)
 		self.clear = 1 - 10 ** (-0.4 * self.max_ext) if self.max_ext is not None else self.cfg.get('clear_opacity',0.3)
 		self.grid = NightGrid(self.tel,mjd0,mjd1,self.step_s)
 		self.mjd0, self.mjd1 = mjd0, mjd1
@@ -594,6 +595,10 @@ class Dispatcher():
 			k_idx = self.grid.index(mjd)
 			op = cond.opacity(self.alt[j:j + 1,k_idx],self.az[j:j + 1,k_idx])
 			ext = float(self.extinction_scale(op)[0][0])
+			if self.cfg.get('dispatch',{}).get('complete_full_block',True):
+				if self.abort_ext is not None and ext >= self.abort_ext and not (self.standby[j] and self.reaches(j,ext)):
+					return {'action': 'abort','reason': f'cloud on target ({ext:.2f} mag extinction, completely clouded out)'}
+				return {'action': 'continue'}
 			if self.standby[j]:
 				if not self.reaches(j,ext):
 					return {'action': 'abort','reason': f"cloud too thick for the target's S/N ({ext:.2f} mag extinction)"}

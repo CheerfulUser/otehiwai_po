@@ -172,10 +172,13 @@ def test_thin_cloud_allowed_with_longer_exposures_thick_cloud_not():
 	f = 10 ** (0.8 * thin['cloud_ext_mag'])
 	from otehiwai_po.exptime import standard
 	assert [t for _, t in thin['exposures']] == [standard(60 * f,TEL.standard_exptimes_s,300)] * 3 == [180.0] * 3   # 167 s needed
-	assert d.decide(M0 + 0.2,sky(0.6))['action'] == 'idle'   # 0.99 mag: over the limit
+	assert d.decide(M0 + 0.2,sky(0.6))['action'] == 'idle'   # 0.99 mag: over the start limit (won't start a new block)
 	cur = dict(thin)
-	assert d.decide(M0 + 0.21,sky(0.6),current=cur)['action'] == 'abort'
+	assert d.decide(M0 + 0.21,sky(0.6),current=cur)['action'] == 'continue'    # 0.99 mag moderate cloud: keep going
 	assert d.decide(M0 + 0.21,sky(0.4),current=cur)['action'] == 'continue'
+	assert d.decide(M0 + 0.21,sky(0.95),current=cur)['action'] == 'abort'      # 3.25 mag (>= 3.0 mag): completely clouded out -> stop
+	d_abort = Dispatcher(TEL,[r],M0,M1,programmes={'dispatch': {'max_extinction_mag': 0.75,'complete_full_block': False}})
+	assert d_abort.decide(M0 + 0.21,sky(0.6),current=cur)['action'] == 'abort'
 
 
 def test_cloud_exposures_from_the_calculator_keep_the_snr():

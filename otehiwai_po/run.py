@@ -217,7 +217,12 @@ class Runner():
 								  sat_catalog=load_viewer_catalog(self.viewer))
 			self.restore(p['date'])
 		else:
-			self.dsp.set_requests(p['requests'])
+			reqs = list(p['requests'])
+			if self.current is not None and self.current['id'] not in {r['id'] for r in reqs}:
+				prev = next((r for r in self.dsp.requests if r['id'] == self.current['id']),None)
+				if prev is not None:
+					reqs.append(prev)
+			self.dsp.set_requests(reqs)
 			if self.current is not None:
 				ids = [r['id'] for r in self.dsp.requests]
 				self.current['i'] = ids.index(self.current['id']) if self.current['id'] in ids else None

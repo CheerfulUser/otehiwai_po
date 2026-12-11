@@ -217,7 +217,10 @@ def test_aurora_southern_avoidance_and_too_exemption():
 		'camera': {'score_sigma': 12.4,'red_excess': 0.21,'green_excess': 0.08}
 	}
 	cond_aur = Conditions(aurora=aurora_on)
-	ab = d.decide(t_obs + 60.0 / DAY,cond_aur,current=b0)
+	# Default production rule (complete_full_block=True): running block finishes first, then next block steers north
+	assert d.decide(t_obs + 60.0 / DAY,cond_aur,current=b0)['action'] == 'continue'
+	d_pre = Dispatcher(MOA,[r_south,r_north],M0,M1,programmes={'dispatch': {'complete_full_block': False}})
+	ab = d_pre.decide(t_obs + 60.0 / DAY,cond_aur,current=b0)
 	assert ab['action'] == 'abort' and ab['reason'].startswith('aurora in southern sky')
 
 	b_next = d.decide(t_obs + 60.0 / DAY,cond_aur)

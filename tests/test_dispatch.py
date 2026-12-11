@@ -44,11 +44,20 @@ def test_priority_then_interrupt_and_cloud_abort():
 	assert first['action'] == 'start' and first['name'] == 'high'
 	d.set_requests(d.requests + [req('neo1',80.0,-50.0,priority=0,too=True,programme='neo')])
 	cur = dict(first,i=[r['id'] for r in d.requests].index(first['id']))
-	inter = d.decide(t + 0.001,Conditions(),cur)
-	assert inter['action'] == 'interrupt' and inter['name'] == 'neo1'
-	cloudy = SkyMap(np.ones((64,64)),75.0,0.0)
-	assert d.decide(t + 0.001,Conditions(sky=cloudy),cur)['action'] == 'abort'
-	assert d.decide(t,Conditions(False,['wind']))['action'] == 'close'
+	moderate_cloud = SkyMap(np.full((64,64),0.75),75.0,0.0)   # ~1.51 mag extinction: moderate cloud -> keep going
+	opaque_cloud = SkyMap(np.ones((64,64)),75.0,0.0)          # 100 % opacity (10 mag extinction): completely clouded out -> abort
+	# Default production rule (complete_full_block=True): running block finishes before moving on through ToOs and moderate cloud,
+	# stops if completely clouded out (>= 3.0 mag) or closed for weather/seismic safety, and queues the ToO next
+	assert d.decide(t + 0.001,Conditions(),cur)['action'] == 'continue'
+	assert d.decide(t + 0.001,Conditions(sky=moderate_cloud),cur)['action'] == 'continue'
+	ab = d.decide(t + 0.001,Conditions(sky=opaque_cloud),cur)
+	assert ab['action'] == 'abort' and 'completely clouded out' in ab['reason']
+	assert d.decide(t,Conditions(False,['wind']),cur)['action'] == 'close'
+	assert d.project(t + 0.001,cur)[0]['name'] == 'neo1'
+	# Legacy mid-block preemption remains available when complete_full_block is explicitly disabled
+	d_pre = Dispatcher(TEL,d.requests,M0,M1,programmes={'dispatch': {'complete_full_block': False}})
+	assert d_pre.decide(t + 0.001,Conditions(),cur)['action'] == 'interrupt'
+	assert d_pre.decide(t + 0.001,Conditions(sky=moderate_cloud),cur)['action'] == 'abort'
 
 
 def test_cloud_steers_to_clear_target():
@@ -151,3 +160,49 @@ def test_history_refresh_sees_other_telescope_visits(tmp_path):
 	new = b.refresh(skip_telescope='bc')
 	assert [r['id'] for r in new] == ['x1'] and b.refresh(skip_telescope='bc') == []
 	assert a.refresh(skip_telescope='moa') == []   # its own record is not taken twice
+
+
+def test_runner_completes_full_block_before_moving_on(tmp_path):
+	import json
+	from otehiwai_po.run import Runner
+	viewer = tmp_path / 'viewer'
+	(viewer / 'history').mkdir(parents=True)
+	work = tmp_path / 'work'
+	work.mkdir()
+	out = tmp_path / 'out'
+	t0 = M0 + 0.10
+	now_s = float(Time(t0,format='mjd').unix)
+
+	def write_wx(ts):
+		iso = Time(ts,format='unix').isot[:19] + 'Z'
+		(viewer / 'weather_state.json').write_text(json.dumps({
+			'updated_utc': iso,'wind_speed_kmh': 12.0,'wind_gust_kmh': 16.0,'humidity_pct': 45.0,'rain_rate_mm_h': 0.0
+		}))
+
+	r_first = req('comet-a',60.0,-55.0,priority=3)
+	r_too = req('neo-urgent',70.0,-52.0,priority=0,too=True,programme='neo')
+	pool_p = work / 'pool_moa.json'
+	pool_p.write_text(json.dumps({'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': t0,'requests': [r_first]}))
+
+	write_wx(now_s)
+	runner = Runner('moa',str(pool_p),str(viewer),str(out),work=str(work))
+	assert runner.step(now_s=now_s)['action'] == 'open_dome'
+	s_start = runner.step(now_s=now_s + 30.0)
+	assert s_start['action'] == 'start' and s_start['block']['id'] == 'look:comet-a'
+	total_block_s = float(s_start['block']['overhead_s'] + s_start['block']['duration_s'])
+
+	# Mid-block (90 s in): a 5-min pool rebuild adds a priority-0 ToO AND drops comet-a from the pool file;
+	# comet-a MUST still run to full completion before neo-urgent starts
+	pool_p.write_text(json.dumps({'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': t0 + 0.001,'requests': [r_too]}))
+	write_wx(now_s + 90.0)
+	s_mid = runner.step(now_s=now_s + 90.0)
+	assert s_mid['action'] == 'continue' and s_mid['block']['id'] == 'look:comet-a'
+	assert s_mid['queue'][0]['id'] == 'neo:neo-urgent'
+
+	# After the full planned block duration elapses, comet-a books as 'done' (3/3 exposures) and neo-urgent starts next
+	t_after = now_s + 30.0 + total_block_s + 5.0
+	write_wx(t_after)
+	s_next = runner.step(now_s=t_after)
+	assert s_next['action'] == 'start' and s_next['block']['id'] == 'neo:neo-urgent'
+	assert s_next['tonight'][-1]['id'] == 'look:comet-a' and s_next['tonight'][-1]['status'] == 'done'
+	assert s_next['tonight'][-1]['n_exp'] == 3
