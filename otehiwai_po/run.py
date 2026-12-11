@@ -852,20 +852,36 @@ class Runner():
 			   'exp_done': int(d.p[i]),'duration_s': float(d.dur[i]),'visits_left': int(d.remaining(r)),
 			   'cadence_s': r.get('cadence_s'),'allocation': r.get('allocation'),'source': r.get('source'),'links': links(r),
 			   'cloud_table': [[e,d.cloud_plan(i,e)] for e in CLOUD_GRID_MAG]}
-		if 'track' in r:   # rates on the sky ("/min, RA including cos Dec) over the next 10 min
+		if 'track' in r:   # rates over the next 10 min ("/s: coordinate dRA/dt for equatorial drives / Teljoy TraRA, plus sky dRA/dt*cos(Dec) and dDec/dt)
 			ra1, dec1 = (float(x[0]) for x in positions(r,[mjd + 10 / 1440]))
-			out['rate_ra_arcsec_min'] = ((ra1 - ra + 180) % 360 - 180) * np.cos(np.radians(dec)) * 3600 / 10
-			out['rate_dec_arcsec_min'] = (dec1 - dec) * 3600 / 10
-		rate = r.get('rate') or (np.hypot(out['rate_ra_arcsec_min'],out['rate_dec_arcsec_min']) if 'rate_ra_arcsec_min' in out else None)
+			dra_deg = (ra1 - ra + 180) % 360 - 180
+			ddec_deg = dec1 - dec
+			cos_dec = float(np.cos(np.radians(0.5 * (dec + dec1))))
+			out['rate_ra_arcsec_s'] = dra_deg * 3600 / 600              # coordinate dRA/dt ("/s, no cos Dec: B&C Teljoy TraRA)
+			out['rate_ra_cosdec_arcsec_s'] = out['rate_ra_arcsec_s'] * cos_dec   # plane-of-sky dRA/dt * cos Dec ("/s)
+			out['rate_dec_arcsec_s'] = ddec_deg * 3600 / 600            # dDec/dt ("/s: Teljoy TraDEC; coordinate == sky)
+			out['rate_arcsec_s'] = float(np.hypot(out['rate_ra_cosdec_arcsec_s'],out['rate_dec_arcsec_s']))
+			out['rate_ra_arcsec_min'] = out['rate_ra_cosdec_arcsec_s'] * 60
+			out['rate_dec_arcsec_min'] = out['rate_dec_arcsec_s'] * 60
+		sky_rate_min = (out['rate_arcsec_s'] * 60) if 'rate_arcsec_s' in out else r.get('rate')
 		meta = r.get('meta') or {}
-		if rate or ('track' in r):   # how to track it: non-sidereally on telescopes with nonsidereal_tracking (except explicit sidereal_ambush passes), else sidereally
+		if sky_rate_min or ('track' in r):   # how to track it: non-sidereally on telescopes with nonsidereal_tracking (except explicit sidereal_ambush passes), else sidereally
 			ambush = meta.get('tracking_strategy') == 'sidereal_ambush'
 			nonsid = bool(self.tel.nonsidereal_tracking and not ambush)
 			longest = max((float(e['exptime']) for e in r['exposures']),default=0.0)
-			r_min = float(rate or 0.0)
-			out['tracking'] = {'mode': 'non-sidereal' if nonsid else 'sidereal','rate_arcsec_min': r_min,
+			r_min = float(sky_rate_min or 0.0)
+			r_s = r_min / 60.0
+			if 'rate_arcsec_s' not in out:
+				out['rate_arcsec_s'] = r_s
+			out['tracking'] = {'mode': 'non-sidereal' if nonsid else 'sidereal',
+							   'rate_arcsec_s': r_s,
+							   'rate_ra_arcsec_s': out.get('rate_ra_arcsec_s'),
+							   'rate_ra_cosdec_arcsec_s': out.get('rate_ra_cosdec_arcsec_s'),
+							   'rate_dec_arcsec_s': out.get('rate_dec_arcsec_s'),
+							   'ra_rate_convention': 'dRA/dt coordinate rate (no cos Dec; sky rate / cos Dec, as Teljoy TraRA)',
+							   'rate_arcsec_min': r_min,
 							   'max_trail_arcsec': self.tel.max_trail(),'trail_limit_s': None if (nonsid or r_min <= 0) else float(self.tel.max_exptime(r_min)),
-							   'longest_exposure_s': longest,'trail_arcsec': None if nonsid else r_min * longest / 60}
+							   'longest_exposure_s': longest,'trail_arcsec': None if nonsid else r_s * longest}
 		if meta.get('norad_id'):
 			out['satellite_target'] = {
 				'norad_id': int(meta['norad_id']),

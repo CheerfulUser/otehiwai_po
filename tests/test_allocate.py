@@ -134,8 +134,13 @@ def test_nonsidereal_tracking_mode_follows_telescope_capability(tmp_path):
 	assert all(r['meta']['needs_nonsidereal'] is True for r in reqs_bc)
 	assert all(r['meta']['needs_nonsidereal'] is False for r in reqs_moa)
 
-	# Attach an ephemeris track and verify Runner.describe sets tracking.mode = 'non-sidereal' on B&C and 'sidereal' on MOA
-	track = {'mjd': [m0,m0 + 0.1],'ra': [67.5,67.48],'dec': [-25.0,-24.98]}
+	# Attach an ephemeris track at Dec = -60 deg (cos Dec = 0.5) moving +0.1000 "/s in coordinate RA (+0.0500 "/s on sky)
+	# and -0.1200 "/s in Dec (total sky speed = hypot(0.05, 0.12) = 0.1300 "/s)
+	import math
+	dt_s = 600.0
+	dra_deg = (0.1000 * dt_s) / 3600.0
+	ddec_deg = (-0.1200 * dt_s) / 3600.0
+	track = {'mjd': [m0,m0 + dt_s / 86400.0],'ra': [67.5,67.5 + dra_deg],'dec': [-60.0,-60.0 + ddec_deg]}
 	reqs_bc[0]['track'] = track
 	reqs_moa[1]['track'] = track
 	p_bc = tmp_path / 'pool_bc.json'
@@ -145,10 +150,17 @@ def test_nonsidereal_tracking_mode_follows_telescope_capability(tmp_path):
 
 	r_bc = Runner('bc',str(p_bc),str(tmp_path),str(tmp_path / 'out'))
 	r_bc.dsp = Dispatcher(bc,reqs_bc,m0,m1)
-	d_bc = r_bc.describe(0,m0 + 0.05)
+	d_bc = r_bc.describe(0,m0)
 	assert d_bc['tracking']['mode'] == 'non-sidereal'
+	assert math.isclose(d_bc['rate_ra_arcsec_s'],0.1000,rel_tol=1e-4)          # coordinate dRA/dt (no cos Dec: Teljoy TraRA)
+	assert math.isclose(d_bc['rate_ra_cosdec_arcsec_s'],0.0500,rel_tol=1e-3)   # sky dRA/dt * cos(-60 deg)
+	assert math.isclose(d_bc['rate_dec_arcsec_s'],-0.1200,rel_tol=1e-4)        # dDec/dt (no cos Dec factor)
+	assert math.isclose(d_bc['rate_arcsec_s'],0.1300,rel_tol=1e-3)             # total plane-of-sky speed
+	assert math.isclose(d_bc['tracking']['rate_ra_arcsec_s'],0.1000,rel_tol=1e-4)
+	assert math.isclose(d_bc['tracking']['rate_dec_arcsec_s'],-0.1200,rel_tol=1e-4)
 
 	r_moa = Runner('moa',str(p_moa),str(tmp_path),str(tmp_path / 'out'))
 	r_moa.dsp = Dispatcher(moa,reqs_moa,m0,m1)
-	d_moa = r_moa.describe(1,m0 + 0.05)
+	d_moa = r_moa.describe(1,m0)
 	assert d_moa['tracking']['mode'] == 'sidereal'
+	assert math.isclose(d_moa['tracking']['rate_arcsec_s'],0.1300,rel_tol=1e-3)

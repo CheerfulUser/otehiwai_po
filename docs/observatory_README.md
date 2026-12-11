@@ -108,7 +108,7 @@ One JSON object, rewritten every 30 s (and at once on a new exposure report or w
 | `programme`, `programme_id`, `programme_name` | Programme key, test ID (MJO-T00 manual requests, T01 NEOCP, T02 LOOK, T03 Fink alerts, T04 LSST shadow; MJO-E00 engineering, never scheduled; MJO-C00 calibration; MJO-V00 to V09 reserved for testing on virtual telescopes), and name |
 | `priority`, `too` | Priority; `true` for a target of opportunity |
 | `ra_deg`, `dec_deg`, `ra_hms`, `dec_dms`, `equinox` | Position (J2000; for a moving target, at the start) |
-| `moving`, `rate_ra_arcsec_min`, `rate_dec_arcsec_min` | Moving target, and its rates on the sky (arcsec/min; RA rate includes cos Dec) |
+| `moving`, `rate_ra_arcsec_s`, `rate_ra_cosdec_arcsec_s`, `rate_dec_arcsec_s`, `rate_arcsec_s` | Moving target and its rates in arcsec/s: `rate_ra_arcsec_s` is coordinate `dRA/dt` (no `cos Dec`, direct input to equatorial drives such as B&C Teljoy `TraRA`); `rate_ra_cosdec_arcsec_s` is plane-of-sky `dRA/dt * cos Dec`; `rate_dec_arcsec_s` is `dDec/dt` (Teljoy `TraDEC`; coordinate and sky rates are identical in Dec); `rate_arcsec_s` is total sky speed (legacy `rate_ra_arcsec_min`, `rate_dec_arcsec_min` kept in arcsec/min on the sky) |
 | `magnitude` | Source magnitude used for the exposure times (`null` for depth-based fields) |
 | `exposures` | The exposure plan by filter: `filter`, `exptime` (s), `count`, `snr` (predicted), `snr_target`, `basis` (`model`, `depth` or `rough`), `limit` (a cap that applied: `max`, `trail` or `min`) |
 | `n_exp`, `exp_done` | Exposures in a visit; good exposures already taken in a visit cut short |

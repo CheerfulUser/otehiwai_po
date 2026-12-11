@@ -380,7 +380,8 @@ def check_block_satellites(catalog,telescope,ra_deg,dec_deg,mjd_start,exposures,
 	step_coarse = 15.0
 	t_coarse = np.arange(0.0,total_s + step_coarse,step_coarse)
 	p_coarse = catalog.propagate_topocentric(telescope,mjd_start + t_coarse / DAY)
-	dra_c = ((p_coarse['ra_deg'] - (ra_date + target_rate_ra_s * t_coarse[None,:] / 3600.0) + 180.0) % 360.0 - 180.0) * np.cos(np.radians(dec_date))
+	cos_d0 = max(math.cos(math.radians(dec_date)),0.05)
+	dra_c = ((p_coarse['ra_deg'] - (ra_date + target_rate_ra_s * t_coarse[None,:] / 3600.0 / cos_d0) + 180.0) % 360.0 - 180.0) * np.cos(np.radians(dec_date))
 	ddec_c = p_coarse['dec_deg'] - (dec_date + target_rate_dec_s * t_coarse[None,:] / 3600.0)
 	# Fastest LEO moves < 1.2 deg/s (< 9 deg from nearest 15 s sample); keep 13 deg radius margin
 	half_side = 0.5 * math.sqrt(telescope.fov_deg2) + margin_deg
