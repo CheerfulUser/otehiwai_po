@@ -218,7 +218,7 @@ class Dispatcher():
 		"""
 		from .exptime import plan, standard
 		ncfg = (self.cfg.get('dispatch',{}) or {}).get('nowcast') or {}
-		use_see = (not self._projecting) and bool(ncfg.get('resize_exposures',True)) and cond is not None and hasattr(cond,'predicted_fwhm')
+		use_see = (not self._projecting) and bool(ncfg.get('resize_exposures',False)) and cond is not None and hasattr(cond,'predicted_fwhm')
 		am_use = float(airmass) if (airmass is not None and np.isfinite(airmass)) else 1.2
 		eps_key = None
 		if use_see and isinstance(getattr(cond,'nowcast',None),dict):
@@ -341,7 +341,7 @@ class Dispatcher():
 			clear_now = clear_now | np.array([bool(self.standby[j]) and self.reaches(j,ext[j]) for j in range(n)])
 		# exposures resized under thin cloud or live predicted seeing by the exposure time calculator
 		ncfg = (self.cfg.get('dispatch',{}) or {}).get('nowcast') or {}
-		has_see = (not self._projecting) and bool(ncfg.get('resize_exposures',True)) and hasattr(cond,'predicted_fwhm') and isinstance(getattr(cond,'nowcast',None),dict) and bool(((cond.nowcast.get('seeing') or {}).get('eps0_zenith_05um_arcsec') or {}).get('p50'))
+		has_see = (not self._projecting) and bool(ncfg.get('resize_exposures',False)) and hasattr(cond,'predicted_fwhm') and isinstance(getattr(cond,'nowcast',None),dict) and bool(((cond.nowcast.get('seeing') or {}).get('eps0_zenith_05um_arcsec') or {}).get('p50'))
 		thin = clear_now & ((ext >= 0.005) | has_see)
 		am_i = self.airmass[:,i]
 		if np.any(thin):

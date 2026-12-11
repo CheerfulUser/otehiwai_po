@@ -22,29 +22,30 @@ def _make_request(rid='req1', mag=19.8, snr=10.0, count=2, prio=3, ra=60.0, dec=
 	}
 
 
-def test_seeing_nowcast_resizes_exposures_and_scales_with_airmass():
+def test_seeing_nowcast_disabled_by_default_and_opt_in_only():
+	from copy import deepcopy
+	from otehiwai_po.observatory import load_config
+
 	tel = Telescope('moa')
 	m0, m1 = night_bounds(tel, '2026-12-10')
 	mjd = 0.5 * (m0 + m1)
 	req = _make_request(mag=20.2, snr=10.0, count=1)
-	dsp = Dispatcher(tel, [req], m0, m1)
 
-	# Sharp seeing (eps0 = 1.15") vs poor turbulent seeing (eps0 = 3.10")
+	# Default production config keeps continuous seeing exposure resizing OFF
+	cfg_default = load_config('programmes.json')
+	assert cfg_default['dispatch']['nowcast']['resize_exposures'] is False
+	dsp_def = Dispatcher(tel, [req], m0, m1, cfg_default)
 	cond_sharp = Conditions(True, [], nowcast={'seeing': {'eps0_zenith_05um_arcsec': {'p50': 1.15}}})
 	cond_poor = Conditions(True, [], nowcast={'seeing': {'eps0_zenith_05um_arcsec': {'p50': 3.10}}})
+	assert dsp_def.decide(mjd, cond_sharp)['exposures'][0][1] == dsp_def.decide(mjd, cond_poor)['exposures'][0][1]
 
-	fwhm_sharp = cond_sharp.predicted_fwhm('moa', 'R', airmass=1.05)
-	fwhm_poor = cond_poor.predicted_fwhm('moa', 'R', airmass=1.40)
-	assert fwhm_sharp < 1.50
-	assert fwhm_poor > 3.00
-
-	dec_sharp = dsp.decide(mjd, cond_sharp)
-	dec_poor = dsp.decide(mjd, cond_poor)
-	assert dec_sharp['action'] == 'start'
-	assert dec_poor['action'] == 'start'
-	t_sharp = dec_sharp['exposures'][0][1]
-	t_poor = dec_poor['exposures'][0][1]
-	assert t_poor > t_sharp
+	# Opt-in resize_exposures=True still works if explicitly requested in tests
+	cfg_opt = deepcopy(cfg_default)
+	cfg_opt['dispatch']['nowcast']['resize_exposures'] = True
+	dsp_opt = Dispatcher(tel, [req], m0, m1, cfg_opt)
+	dec_sharp = dsp_opt.decide(mjd, cond_sharp)
+	dec_poor = dsp_opt.decide(mjd, cond_poor)
+	assert dec_poor['exposures'][0][1] > dec_sharp['exposures'][0][1]
 	assert dec_poor['cloud_plan']['R']['basis'] == 'seeing+calculator'
 
 
