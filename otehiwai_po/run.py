@@ -485,7 +485,9 @@ class Runner():
 			# pointed at that offset's RA and Dec at its planned start (the field drifts with the Sun)
 			pt, op, t_map, tried, cloudy = best_pointing(self.tel,mjd,self.viewer,d.clear,cf.get('zenith_offset_deg',20.0),
 														 cf.get('zenith_offset_range_deg',[cf.get('zenith_offset_deg',20.0)] * 2),
-														 cf.get('zenith_offset_step_deg',10.0),start if phase == 'dusk' else d.mjd0)
+														 cf.get('zenith_offset_step_deg',10.0),
+														 # dusk: maps from 30 min before sunset on (the sky camera's twilight cloud maps start at Sun +2 deg)
+														 start - 30 / 1440 if phase == 'dusk' else d.mjd0)
 			for q in seq:
 				p = pointing(self.tel,Time(q['start_utc']).mjd,pt['zenith_offset_deg'])
 				q['pointing'] = {**{k: round(v,4) for k, v in p.items()},'zenith_offset_deg': pt['zenith_offset_deg'],'at_utc': q['start_utc']}

@@ -90,3 +90,5 @@
 - 2026-12-14 (Ryan: "fix the satellite crash"): evaluate_satellites returned before setting the satellite keys when a streak blocked the block, and Runner.step read them for the first queued target (KeyError; 1,369 MOA and 27 B&C runner crashes 2026-12-11 to 12-13, mjo_notes #42). The keys are now set on the blocked path: flagged, hold 0. Test: test_runner_publishes_a_queue_whose_first_target_is_blocked_by_a_satellite.
 
 - 2026-12-14 (Ryan: "remove it"): removed flats.cloud_at, unused since best_pointing began loading the cloud map once (9 Dec). 79 tests pass. No behaviour change; runners not restarted.
+
+- 2026-12-14: dusk sky flats accept cloud maps from 30 min before sunset (was sunset): the sky camera feed now makes twilight cloud maps from Sun +2 deg to about -9 deg (allskycloud ee020da, mjo_feeds live_clouds.py TWILIGHT). Between about Sun -9 and -12 deg there is no map (exposures too long for the twilight method, too bright for stars).
