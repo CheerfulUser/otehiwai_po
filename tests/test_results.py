@@ -222,12 +222,15 @@ def test_current_target_follows_the_telescope(tmp_path):
 	assert [e['status'] for e in o['tonight'] if e['id'] == b['id']] == ['done'] and b['id'] not in [q['id'] for q in o['queue']]
 
 
-def test_weather_warnings_off_only_on_the_simulated_stream(tmp_path):
+def test_weather_warnings_off_only_on_the_simulated_stream(tmp_path,monkeypatch):
 	from datetime import datetime, timezone
 	from astropy.time import Time
 	from otehiwai_po.observatory import load_config
+	from otehiwai_po import run
 	from otehiwai_po.run import Runner
-	assert load_config('programmes.json')['dispatch']['sim_weather_warnings'] is False
+	cfg = load_config('programmes.json')
+	cfg['dispatch']['sim_weather_warnings'] = False   # the option off, whatever the deployed setting
+	monkeypatch.setattr(run,'load_config',lambda name: cfg if name == 'programmes.json' else load_config(name))
 	reqs = [make_request('look','A',[{'filter': 'R','exptime': 60,'count': 2}],2,ra=60.0,dec=-60.0)]
 	json.dump({'telescope': 'moa','date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': reqs,'errors': {}},open(tmp_path / 'pool_moa.json','w'))
 	t = Time(M0 + 0.1,format='mjd')

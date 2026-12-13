@@ -140,3 +140,36 @@ def test_dome_opens_for_dusk_flats_and_follows_the_weather(tmp_path):
 	assert held['dome_plan'][0]['to'] == 'open' and held['dome_plan'][0]['why'] == 'observing begins again once the weather clears'
 	assert at(t + 12 / 1440)['action'] == 'open_dome'
 	assert at(t + 12.5 / 1440)['action'] == 'start'
+
+
+def test_stale_weather_closes_through_the_whole_night(tmp_path):
+	from datetime import datetime, timezone
+	from astropy.time import Time
+	from otehiwai_po.run import Runner
+	req = make_request('look','A',[{'filter': 'r','exptime': 60,'count': 30}],5,ra=60.0,dec=-60.0)
+	view = tmp_path / 'view'
+	view.mkdir()
+
+	def runner(tel,tag):
+		json.dump({'telescope': tel,'date': '2026-11-30','night_mjd': [M0,M1],'built_mjd': M0,'requests': [req],'errors': {}},open(tmp_path / f'pool_{tel}.json','w'))
+		work = tmp_path / tag
+		work.mkdir()
+		return Runner(tel,str(tmp_path / f'pool_{tel}.json'),str(view),str(work / 'web'),str(work / 'h.jsonl'),str(work / 'obs'),work=str(work))
+
+	def at(r,mjd,age):
+		t = Time(mjd,format='mjd').unix
+		json.dump({'updated_utc': datetime.fromtimestamp(t - age,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'wind_speed_kmh': 5,'wind_gust_kmh': 8,
+				   'humidity_pct': 50,'rain_rate_mm_h': 0,'temperature_c': 4},open(view / 'weather_state.json','w'))
+		return r.step(t)
+
+	for tel in ('moa','bc'):
+		r = runner(tel,tel)
+		r.load()
+		for k, mjd in enumerate((r.sunset() - 10 / 1440,r.sunset() + 1 / 1440,M0 + 0.1)):   # before and after sunset (dusk flats waiting on the B&C), and at night
+			out = at(r,mjd,660)
+			assert out['action'] == 'close' and 'weather state 66' in out['reason'][0] and out['dome']['state'] == 'closed', (tel,k,out['action'],out['reason'])
+		assert at(r,M0 + 0.11,540)['action'] == 'open_dome'   # 9 min old still counts as live
+		assert at(r,M0 + 0.11 + 30 / 86400,60)['action'] == 'start'
+		shut = at(r,M0 + 0.112,660)   # the feed stops while observing
+		assert shut['action'] == 'close_dome' and shut['tonight'][-1]['status'] == 'aborted'
+		assert at(r,M0 + 0.113,700)['action'] == 'close'

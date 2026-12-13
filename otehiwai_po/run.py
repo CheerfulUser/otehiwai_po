@@ -1008,6 +1008,8 @@ class Runner():
 			if flats['status'] == 'running':
 				act = next(x for x in flats['sets'] if x['id'] == flats['active'])
 				dec = {'action': 'flats','reason': f"{flats['phase']} sky flats: {act['name']}, {flats['exptime_s']:g} s"}
+			elif dec['action'] == 'close':   # flats still to come do not stand in for a closure (limits, or no live weather)
+				pass
 			elif dusk:
 				dec = {'action': 'idle','reason': f"dusk sky flats from {(flats['first_flat_utc'] or flats['start_utc'])[11:16]} UTC"}
 			else:
