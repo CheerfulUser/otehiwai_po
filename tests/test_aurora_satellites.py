@@ -520,4 +520,29 @@ def test_runner_earthquake_emergency_closure_and_human_approval(tmp_path):
 	assert s_reopen['action'] == 'open_dome'
 
 
-
+def test_runner_publishes_a_queue_whose_first_target_is_blocked_by_a_satellite(tmp_path):
+	import json
+	from otehiwai_po.run import Runner
+	viewer = tmp_path / 'viewer'
+	(viewer / 'satellites').mkdir(parents=True)
+	t = M0 + 0.1
+	iso_t = Time(t,format='mjd').isot[:19] + 'Z'
+	cat, ra, dec = _find_sunlit_overhead_satellite(MOA,t + 60.0 / DAY,mean_motion=2.0,std_mag=0.0,norad_id=96001,name='SLOW-BRIGHT')
+	req = make_request('look','blocked-head',[{'filter': 'R','exptime': 120,'count': 2}],3,ra=ra,dec=dec)
+	json.dump({'telescope': 'moa','date': '2026-12-11','night_mjd': [M0,M1],'built_mjd': M0,'requests': [req],'errors': {}},open(tmp_path / 'pool_moa.json','w'))
+	runner = Runner('moa',str(tmp_path / 'pool_moa.json'),str(viewer),str(tmp_path / 'out'),work=str(tmp_path))
+	runner.load()
+	blk = {'i': 0,'start_mjd': t,'overhead_s': 0.0,'exposures': [['R',120.0],['R',120.0]],'pointing': [None,None]}
+	runner.dsp.sat_catalog = cat
+	assert runner.dsp.evaluate_satellites(blk)['blocked'] is True   # the streak no short hold clears
+	assert blk['possible_satellite_contamination'] is True and blk['satellite_crossings'][0]['norad_id'] == 96001 and blk['satellite_hold_s'] == 0.0
+	import otehiwai_po.run as run_module
+	keep = run_module.load_viewer_catalog
+	run_module.load_viewer_catalog = lambda viewer: cat
+	try:
+		# no live weather: closed, with the blocked target first in the projected queue
+		out = runner.step(now_s=float(Time(t,format='mjd').unix))
+	finally:
+		run_module.load_viewer_catalog = keep
+	assert out['action'] == 'close' and out['queue'][0]['id'] == req['id']
+	assert out['queue'][0]['possible_satellite_contamination'] is True and out['queue'][0]['satellite_crossings']

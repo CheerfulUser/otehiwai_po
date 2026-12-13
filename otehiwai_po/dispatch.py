@@ -531,7 +531,9 @@ class Dispatcher():
 			target_rate_ra_s=rate_ra_s,target_rate_dec_s=rate_dec_s,
 			exclude_norad=excl_nid
 		)
-		if res['blocked'] and avoid_on:
+		if res['blocked'] and avoid_on:   # flagged but not held: no short hold clears it
+			blk.update(possible_satellite_contamination=True,satellite_crossings=res['all_crossings'],
+					   satellite_avoided=res.get('avoided_crossings',[]),satellite_hold_s=0.0)
 			return res
 		hold = float(res['hold_s']) if avoid_on else 0.0
 		if hold > 0.0:
