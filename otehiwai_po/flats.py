@@ -53,18 +53,6 @@ def cloud_map(viewer,clear):
 	return sky_from_planes([decode_plane(x) for x in z['plane']],z['utc_s'],float(z['zmax']),clear), float(z['utc_s'][-1])
 
 
-def cloud_at(viewer,alt,az,clear):
-	"""
-	Opacity at (alt, az) on the newest all-sky cloud map (clouds/sky_planes.npz), whatever its age: the camera maps cloud
-	only at night, so in twilight the last map of the night is the best evidence. Returns (opacity or None, map time s).
-	"""
-	sky, t_map = cloud_map(viewer,clear)
-	if sky is None:
-		return None, None
-	op = float(sky.sample(np.array([alt]),np.array([az]))[0])
-	return (op if np.isfinite(op) else None), t_map
-
-
 def filter_order(filters,records=None):
 	"""
 	The filters in the order to flat: highest priority first. records ({filter: {'age_days', 'noise'}}, from the master
