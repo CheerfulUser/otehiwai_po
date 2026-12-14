@@ -246,8 +246,9 @@
    "closure": {
     "wind_speed_kmh": 40,
     "wind_gust_kmh": 50,
+    "humidity_pct": 95,
     "rain": true,
-    "source": "B&C operating manual: 50 kph; if gusting, average <= 40 (viewer config.json closure_rules)"
+    "source": "B&C operating manual: 50 kph; if gusting, average <= 40; humidity 95% as MOA (Ryan Ridden 2026-12-14) (viewer config.json closure_rules)"
    },
    "moon_slit": null,
    "band_map": {
