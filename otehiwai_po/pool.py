@@ -11,7 +11,7 @@ import traceback
 from datetime import datetime, timezone, timedelta
 from astropy.time import Time
 from .observatory import Telescope, night_bounds, load_config
-from .sources import look, neo, fink, inbox, repeats, lsst_shadow, satellites
+from .sources import look, neo, neofixer, fink, inbox, repeats, lsst_shadow, satellites
 
 
 def night_date(now,lon=None):
@@ -39,6 +39,7 @@ def build(telescope,date,cache_dir,inbox_dir=None,now_mjd=None,programmes=None,v
 	reqs, errors = [], {}
 	steps = {'look': lambda c: look.requests(tel,c,cache_dir,night_mjd0=m0,night_mjd1=m1),
 			 'neo': lambda c: neo.requests(tel,c,cache_dir,m0,m1,now_mjd),
+			 'neofixer': lambda c: neofixer.requests(tel,c,cache_dir,m0,m1,now_mjd),
 			 'fink': lambda c: (fink.poll(c,cache_dir,now_mjd), fink.requests(tel,c,cache_dir,m0,m1))[1],
 			 'inbox': lambda c: inbox.requests(inbox_dir,now_mjd,telescope=tel,viewer_dir=vdir,night_mjd0=m0,night_mjd1=m1),
 			 'lsst_shadow': lambda c: lsst_shadow.requests(tel,c),

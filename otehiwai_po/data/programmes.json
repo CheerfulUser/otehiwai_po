@@ -56,6 +56,55 @@
    "unc_lookahead_s": 300,
    "ephemeris_poll_s": 3600
   },
+  "neofixer": {
+   "name": "Near-Earth asteroid follow-up (NEOfixer)",
+   "telescopes": [
+    "moa",
+    "bc"
+   ],
+   "too": false,
+   "priority": 3,
+   "priority_note": "Provisional, to set: the LOOK default. Catalogued objects never interrupt; alerts on the confirmation page stay with 'neo' at priority 0.",
+   "source_note": "Ryan Ridden, 2026-12-14: 'for neos we also want to include this stream but be careful with the caveats on targets', https://neofixer.arizona.edu/site/500. Read for the observatory's own code (474) instead of the geocentric 500: see sources/neofixer.py.",
+   "max_mag": 21.0,
+   "min_score": 4.0,
+   "max_targets": 12,
+   "selection_note": "Provisional, to set. NEOfixer's scale runs from 0 to about 10: 4 and above is its 'med-low' and higher. Only the max_targets best objects are offered, shared between the telescopes.",
+   "max_geocentric_pct": 0,
+   "min_neo_pct": 90,
+   "max_residual_arcsec": 2.0,
+   "quality_note": "Provisional: any probability of orbiting the Earth, under 90 % probability of being an NEO, or an rms orbit residual above 2 arcsec is left out.",
+   "block_s": 900,
+   "poll_s": 600,
+   "ephemeris_poll_s": 3600,
+   "max_age_s": 10800,
+   "unc_factor": 4.0,
+   "unc_factor_note": "NEOfixer's 1-sigma position uncertainty is multiplied by this before the 3-sigma test. 12 objects against JPL Horizons, 2026-12-14: offsets up to 3.5 times NEOfixer's 3 sigma (2026 XS 4.2 arcsec; 2026 XT4 46 arcsec, 2.8 times); one night only.",
+   "unc_lookahead_s": 300,
+   "snr": 3,
+   "snr_note": "As 'neo'",
+   "filter": "R",
+   "telescope_filters": {
+    "moa": [
+     "R"
+    ],
+    "bc": [
+     "g",
+     "r",
+     "i"
+    ]
+   },
+   "telescope_snr": {
+    "bc": {
+     "r": 5
+    }
+   },
+   "share": null,
+   "weight": 1.0,
+   "time_limit_h": null,
+   "time_limit_start": null,
+   "programme_id": "MJO-T06"
+  },
   "look": {
    "name": "Active small bodies (LOOK)",
    "telescopes": [

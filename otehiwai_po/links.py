@@ -12,6 +12,9 @@ def links(r):
 	if p == 'neo':
 		return [{'label': 'MPC NEOCP','url': f'https://cgi.minorplanetcenter.net/cgi-bin/showobsorbs.cgi?Obj={quote(name)}&obs=y'},
 				{'label': 'JPL Scout','url': f'https://cneos.jpl.nasa.gov/scout/#/object/{quote(name)}'}]
+	if p == 'neofixer':
+		return [{'label': 'JPL small-body database','url': f'https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr={quote(name)}'},
+				{'label': 'NEOfixer','url': 'https://neofixer.arizona.edu/'}]
 	if p == 'look':
 		return [{'label': 'JPL small-body database','url': f'https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr={quote(name)}'},
 				{'label': 'LOOK targets','url': 'https://neoexchange.lco.global/lookproject/'}]
